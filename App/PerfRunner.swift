@@ -403,6 +403,15 @@ enum RenderBench {
 
         let children = store.children(of: store.rootID).filter { store.isDirectory($0) }
         let targets = zoomIDs.isEmpty ? (children.isEmpty ? [store.rootID] : children) : zoomIDs
+        // The first layout of a wide folder pays for layer allocation. Time the steady state.
+        for target in targets {
+            let picture = MapPicture.make(
+                store: store, root: target, width: width, height: height,
+                metric: .allocated, scanned: nil, volumeUsed: nil, zoomed: true
+            )
+            view.show(picture: picture, scheme: .light)
+            CATransaction.flush()
+        }
         var zoomTimes: [Double] = []
         zoomTimes.reserveCapacity(zoomSamples)
         for sample in 0..<zoomSamples {
