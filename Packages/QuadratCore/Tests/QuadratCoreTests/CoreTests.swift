@@ -878,6 +878,76 @@ final class ReadableTileTests: XCTestCase {
         XCTAssertNil(JumpTargets.walk(store: tree.store, components: ["Users", "you", "NoSuchFolder"]))
     }
 
+    func testChildrenAndFoldsFitInsideTheParent() {
+        let trees = [
+            MacintoshDemoTree.build().store,
+            HomeShapedTree.build(hashDirectories: 40, cacheHashes: 20, devices: 8).store
+        ]
+        for store in trees {
+            let layout = TreemapLayout.build(
+                store: store, rootID: store.rootID, width: 1211, height: 781,
+                options: .browsing(metric: .allocated, zoomed: false)
+            )
+            assertBytesFit(layout)
+        }
+        var store = NodeStore()
+        let root = store.addRoot(name: "Macintosh HD", kind: .system)
+        let runtime = store.addNode(
+            parent: root, name: "CoreSimulator", allocBytes: 0, logicalBytes: 0,
+            kind: .developer, flags: .directory
+        )
+        for index in 0..<6 {
+            let hash = String(format: "%08x%08x%08x", index, 0xab, index)
+            let folder = store.addNode(
+                parent: runtime, name: hash, allocBytes: 0, logicalBytes: 0,
+                kind: .developer, flags: .directory
+            )
+            _ = store.addNode(
+                parent: folder, name: "iOS_18.\(index)_Simulator.dmg",
+                allocBytes: 8_000_000_000, logicalBytes: 16_000_000_000,
+                kind: .developer, flags: []
+            )
+        }
+        store.recomputeAll()
+        // The parent total is then frozen below the children, the way a stale rollup
+        // or a clone's shared blocks can leave it.
+        store.setAllocatedBytes(runtime, 20_000_000_000)
+        let layout = TreemapLayout.build(
+            store: store, rootID: root, width: 1200, height: 800,
+            options: .browsing(metric: .allocated, zoomed: false)
+        )
+        assertBytesFit(layout)
+        let labels = layout.nodes.map(\.label)
+        XCTAssertTrue(labels.contains { $0.contains("Simulator") }, "labels \(labels)")
+        let rootArea = layout.nodes[layout.root].width * layout.nodes[layout.root].height
+        for node in layout.nodes where node.isRemainder && node.width > 1 && node.height > 1 {
+            XCTAssertLessThan(node.width * node.height / rootArea, 0.15, node.label)
+        }
+    }
+
+    private func assertBytesFit(_ layout: TreemapLayout, file: StaticString = #filePath, line: UInt = #line) {
+        for index in layout.nodes.indices {
+            let parent = layout.nodes[index]
+            guard parent.childCount > 0, parent.sizeBytes > 0 else { continue }
+            var sum: UInt64 = 0
+            for child in layout.children(of: index) {
+                let tile = layout.nodes[child]
+                guard tile.width > 1, tile.height > 1 else { continue }
+                XCTAssertLessThanOrEqual(
+                    tile.sizeBytes, parent.sizeBytes,
+                    "\(tile.label) \(tile.sizeBytes) exceeds \(parent.label) \(parent.sizeBytes)",
+                    file: file, line: line
+                )
+                sum += tile.sizeBytes
+            }
+            XCTAssertLessThanOrEqual(
+                sum, parent.sizeBytes,
+                "children of \(parent.label) sum \(sum) over \(parent.sizeBytes)",
+                file: file, line: line
+            )
+        }
+    }
+
     func testDrillInTitleUsesTheCollapsedChain() {
         let tree = HomeShapedTree.build(hashDirectories: 8, cacheHashes: 4, devices: 2)
         let anki = ChainCollapse.upward(store: tree.store, from: tree.user1, metric: .allocated)
@@ -903,6 +973,9 @@ final class ReadableTileTests: XCTestCase {
         XCTAssertTrue(app.contains("Xcode_"))
         XCTAssertTrue(app.contains("26.1.1.app"))
         XCTAssertFalse(LabelFit.tokens("Atlas-gyeunrzcfqpoti").contains("gyeunrzcfq"))
+        let spaced = LabelFit.tokens("Final Cut-Pro extra")
+        XCTAssertFalse(spaced.contains { $0.hasSuffix("-") || $0.hasSuffix("_") }, "\(spaced)")
+        XCTAssertTrue(spaced.contains { $0.contains("Cut-Pro") }, "\(spaced)")
 
         let phone = "iPhone15.3 17.6.1 (21G93)"
         let tight = LabelFit.render(name: phone, sizeText: "8.7 GB", tileWidth: 90, tileHeight: 52, header: 0)
@@ -921,6 +994,10 @@ final class ReadableTileTests: XCTestCase {
         XCTAssertTrue(narrow?.text.contains("…") == true || narrow?.text.contains("Application Support") == true)
         XCTAssertFalse(narrow?.text.contains("com.example.chain / nested / more") == true)
         XCTAssertNil(LabelFit.violation(name: chain, sizeText: "4.0 GB", tileWidth: 280, tileHeight: 64, header: 0))
+
+        let mixed = LabelFit.render(name: "Final Cut-Pro extra", sizeText: "10 GB", tileWidth: 90, tileHeight: 72, header: 0)
+        XCTAssertNotNil(mixed)
+        XCTAssertFalse(mixed?.nameLines.contains { $0.hasSuffix("-") || $0.hasSuffix("_") } == true, mixed?.text ?? "")
 
         for store in [MacintoshDemoTree.build().store, HomeShapedTree.build(hashDirectories: 12, cacheHashes: 6, devices: 4).store] {
             let layout = TreemapLayout.build(

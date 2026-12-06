@@ -47,6 +47,67 @@ public enum OpaqueName {
         return name
     }
 
+    /// A label for a hash or asset id: the largest readable descendant, or the content type.
+    public static func meaningfulLabel(store: NodeStore, id: UInt32, metric: SizeMetric) -> String {
+        let raw = store.name(of: id)
+        if !raw.isEmpty, !isHashOrUUID(raw), !store.flags(id).contains(.opaqueName) {
+            return raw
+        }
+        var bestName = ""
+        var bestScore = Int.min
+        var bestBytes: UInt64 = 0
+        var seen = 0
+        func consider(_ name: String, _ bytes: UInt64) {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || isHashOrUUID(trimmed) || boring(trimmed) { return }
+            let score = interest(trimmed)
+            if score > bestScore || (score == bestScore && bytes >= bestBytes) {
+                bestName = trimmed
+                bestScore = score
+                bestBytes = bytes
+            }
+        }
+        func walk(_ node: UInt32, _ depth: Int) {
+            if depth > 4 || seen > 48 { return }
+            var ranked: [(UInt32, UInt64)] = []
+            var count = 0
+            store.forEachChild(node) { child in
+                if count >= 24 { return }
+                count += 1
+                seen += 1
+                ranked.append((child, store.bytes(child, metric)))
+            }
+            ranked.sort { $0.1 > $1.1 }
+            for (child, bytes) in ranked.prefix(8) {
+                consider(store.name(of: child), bytes)
+                if store.isDirectory(child) { walk(child, depth + 1) }
+            }
+        }
+        walk(id, 0)
+        if !bestName.isEmpty { return bestName }
+        let lower = raw.lowercased()
+        if lower.contains("simulatorruntime") || lower.contains("simulator") { return "Simulator Runtime" }
+        let kind = store.kind(id).legendTitle
+        if !kind.isEmpty, kind != "Other" { return kind }
+        return raw
+    }
+
+    private static func boring(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        let blocked = ["data", "contents", "assetdata", "info.plist", "payload", "restore", "system", "library"]
+        return blocked.contains(lower)
+    }
+
+    private static func interest(_ name: String) -> Int {
+        let lower = name.lowercased()
+        var score = 0
+        if lower.contains("ios") || lower.contains("xros") || lower.contains("watchos") || lower.contains("tvos") { score += 6 }
+        if lower.contains("simulator") || lower.contains("runtime") { score += 5 }
+        if lower.hasSuffix(".dmg") || lower.hasSuffix(".ipsw") || lower.hasSuffix(".cryptex") { score += 4 }
+        if lower.contains(".") { score += 1 }
+        return score
+    }
+
     private static func looksLikeUUID(_ name: String) -> Bool {
         let parts = name.split(separator: "-")
         let lengths = [8, 4, 4, 4, 12]

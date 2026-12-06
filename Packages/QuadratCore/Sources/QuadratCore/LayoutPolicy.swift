@@ -294,10 +294,13 @@ public enum LabelFit {
                 tokens.append(segment)
                 continue
             }
+            // A space or ` / ` is the break. `_` and `-` stay inside the word when
+            // one of those is available, so a line does not end on the connector.
+            let splitConnectors = !segment.contains(" ")
             var word = ""
             for character in segment {
                 word.append(character)
-                if character == " " || character == "-" || character == "_" {
+                if character == " " || (splitConnectors && (character == "-" || character == "_")) {
                     tokens.append(word)
                     word = ""
                 }

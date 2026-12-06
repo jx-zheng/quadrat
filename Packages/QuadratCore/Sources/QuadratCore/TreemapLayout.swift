@@ -122,6 +122,7 @@ public struct TreemapLayout: Equatable, Sendable {
         }
         layout.ensureEveryVisibleTileIsLabelled(store: store)
         layout.collapseEmptyHeaders(store: store)
+        layout.enforceByteInvariant()
         layout.index = TileGrid.build(nodes: layout.nodes, root: layout.root)
         return layout
     }
@@ -415,7 +416,7 @@ public struct TreemapLayout: Equatable, Sendable {
         } else if remainder {
             leafName = "\(max(foldedCount, 1)) smaller items"
         } else {
-            leafName = Self.readableLeaf(store: store, leaf: leaf, chain: chain)
+            leafName = Self.readableLeaf(store: store, leaf: leaf, chain: chain, metric: options.metric)
         }
         // The full chain is the breadcrumb. On the tile it is used only when the
         // whole line fits; otherwise the leaf name (Docker.raw, not the wrappers) is drawn.
@@ -505,6 +506,51 @@ public struct TreemapLayout: Equatable, Sendable {
         return opened
     }
 
+    /// A fold or a child is never drawn larger than the folder that contains it.
+    private mutating func enforceByteInvariant() {
+        func rec(_ index: Int) {
+            let kids = Array(children(of: index))
+            let parentBytes = nodes[index].sizeBytes
+            guard parentBytes > 0 else { return }
+            let visible = kids.filter { nodes[$0].width > 1 && nodes[$0].height > 1 }
+            for kid in visible where nodes[kid].sizeBytes > parentBytes {
+                nodes[kid].sizeBytes = parentBytes
+            }
+            var sum = visible.reduce(UInt64(0)) { $0 + nodes[$1].sizeBytes }
+            if sum > parentBytes {
+                var over = sum - parentBytes
+                for kid in visible where nodes[kid].isRemainder || TileFold.isFiles(nodes[kid].id) {
+                    let have = nodes[kid].sizeBytes
+                    let cut = min(have, over)
+                    nodes[kid].sizeBytes = have - cut
+                    over -= cut
+                    if over == 0 { break }
+                }
+                if over > 0 {
+                    sum = visible.reduce(UInt64(0)) { $0 + nodes[$1].sizeBytes }
+                    if sum > 0 {
+                        var assigned: UInt64 = 0
+                        for (offset, kid) in visible.enumerated() {
+                            if offset == visible.count - 1 || assigned >= parentBytes {
+                                nodes[kid].sizeBytes = parentBytes > assigned ? parentBytes - assigned : 0
+                                assigned = parentBytes
+                            } else {
+                                let share = UInt64((Double(parentBytes) * Double(nodes[kid].sizeBytes) / Double(sum)).rounded(.down))
+                                let room = parentBytes - assigned
+                                let given = min(share, room)
+                                nodes[kid].sizeBytes = given
+                                assigned += given
+                            }
+                        }
+                    }
+                }
+            }
+            for kid in visible { rec(kid) }
+        }
+        guard !nodes.isEmpty else { return }
+        rec(root)
+    }
+
     private func visibleCount() -> Int {
         nodes.reduce(0) { $0 + ($1.depth > 0 ? 1 : 0) }
     }
@@ -576,10 +622,14 @@ public struct TreemapLayout: Equatable, Sendable {
     }
 
     /// Hash and UUID leaves show as the nearest real folder, never as the generated id.
-    private static func readableLeaf(store: NodeStore, leaf: UInt32, chain: ChainCollapse.Chain) -> String {
+    private static func readableLeaf(store: NodeStore, leaf: UInt32, chain: ChainCollapse.Chain, metric: SizeMetric) -> String {
         let raw = store.name(of: leaf)
         if !raw.isEmpty, !store.flags(leaf).contains(.opaqueName), !OpaqueName.isHashOrUUID(raw) {
             return raw
+        }
+        let inside = OpaqueName.meaningfulLabel(store: store, id: leaf, metric: metric)
+        if !inside.isEmpty, inside != raw, !OpaqueName.isHashOrUUID(inside) {
+            return inside
         }
         if let named = chain.names.last(where: { !$0.isEmpty && !OpaqueName.isHashOrUUID($0) && $0 != raw }) {
             return named
@@ -717,16 +767,6 @@ public struct TreemapLayout: Equatable, Sendable {
             if weight <= 0 { return }
             total += weight
             let isDir = store.isDirectory(child)
-            if store.flags(child).contains(.opaqueName) {
-                if isDir {
-                    dirTailCount += 1
-                    dirTailBytes += weight
-                } else {
-                    fileTailCount += 1
-                    fileTailBytes += weight
-                }
-                return
-            }
             let cand = Cand(id: child, weight: weight, isDir: isDir)
             if best.count < keep {
                 if best.isEmpty || weight < best[minIndex].weight { minIndex = best.count }
@@ -970,6 +1010,29 @@ public struct TreemapLayout: Equatable, Sendable {
         var boxes = lay()
         var shelvedDirs = packed.foldedDirs
         var shelvedFiles = packed.foldedFiles
+        // Surfaced wrappers can repeat bytes that the parent already counted. The fold
+        // and the named children then have to share the parent's bytes, never exceed them.
+        let parentBudget = Double(store.bytes(parent, options.metric))
+        if parentBudget > 0 {
+            let namedSum = named.reduce(0.0) { $0 + $1.weight }
+            let sum = namedSum + foldBytes + filesBytes
+            if sum > parentBudget * 1.01 {
+                if namedSum <= parentBudget {
+                    let room = max(0, parentBudget - namedSum)
+                    let tail = foldBytes + filesBytes
+                    if tail > 0 {
+                        let scale = room / tail
+                        foldBytes *= scale
+                        filesBytes *= scale
+                    }
+                } else {
+                    let scale = parentBudget / sum
+                    named = named.map { Squarify.Item(id: $0.id, weight: $0.weight * scale) }
+                    foldBytes *= scale
+                    filesBytes *= scale
+                }
+            }
+        }
         while chosen > 1 && boxes.contains(where: { !fits($0) && !TileFold.isRemainder($0.id) && !TileFold.isFiles($0.id) }) {
             chosen -= 1
             let dropped = ranked[chosen]
@@ -1002,13 +1065,13 @@ public struct TreemapLayout: Equatable, Sendable {
         // largest of those inside the block so the block is not one near-blank slab.
         func carve(_ aggregateID: UInt32, shelved: [Squarify.Item], files: Bool) {
             guard let box = boxes.first(where: { $0.id == aggregateID }),
-                  box.width >= 160, box.height >= 120, shelved.count >= 2 else { return }
+                  box.width >= 140, box.height >= 96, shelved.count >= 2 else { return }
             let pool = shelved.sorted { $0.weight > $1.weight }
             let totalCount = files ? filesCount : foldCount
             let totalBytes = files ? filesBytes : foldBytes
             let hiddenCount = totalCount - pool.count
             let hiddenBytes = totalBytes - pool.reduce(0.0) { $0 + $1.weight }
-            let most = min(4, pool.count)
+            let most = min(6, pool.count)
             for extra in stride(from: most, through: 1, by: -1) {
                 let promoted = Array(pool.prefix(extra))
                 let leftCount = hiddenCount + (pool.count - extra)

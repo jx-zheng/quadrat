@@ -330,6 +330,7 @@ public struct NodeStore: Equatable, Sendable {
             other.forEachChild(source) { copy($0, parent: child) }
         }
         other.forEachChild(other.rootID) { copy($0, parent: id) }
+        rollup(id)
     }
 
     /// Directory totals are the sum of children. Collapsed directories keep the totals they already stored.
