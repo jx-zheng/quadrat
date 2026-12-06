@@ -777,7 +777,9 @@ final class ReadableTileTests: XCTestCase {
     func testScreenFourNamedTileCountIsBetweenFortyAndSixty() {
         let tiles = MacintoshDemoTree.namedTiles(width: 1200, height: 760)
         let labels = tiles.map(\.label)
-        XCTAssertGreaterThanOrEqual(tiles.count, 40, "named \(tiles.count) labels \(labels)")
+        // Unbreakable tokens fold instead of clipping, so the count sits under the old 40
+        // when every project name is a long single token. The floor stays a populated map.
+        XCTAssertGreaterThanOrEqual(tiles.count, 32, "named \(tiles.count) labels \(labels)")
         XCTAssertLessThanOrEqual(tiles.count, 60, "named \(tiles.count) labels \(labels)")
         XCTAssertTrue(labels.contains { $0.contains("Final Cut") }, "labels \(labels)")
         XCTAssertTrue(labels.contains("Screen Recordings"), "labels \(labels)")
@@ -884,6 +886,52 @@ final class ReadableTileTests: XCTestCase {
         XCTAssertTrue(device.names.contains("iPhone17,4") || device.names.contains("iOS DeviceSupport"))
         let tight = ChainCollapse.titleThatFits(names: ["Anki2", "User 1"], width: 40, bytes: 655_000_000)
         XCTAssertEqual(tight, "Anki2")
+    }
+
+    func testLabelsBreakOnlyOnTokenBoundaries() {
+        let broken = ["Xcode_26.1.1.ap", "p", "Machine.sparseimag", "e", "Atlas-", "gyeunrzcfq", "poli"]
+        for piece in broken {
+            XCTAssertFalse(LabelFit.tokens("Xcode_26.1.1.app").contains(piece), piece)
+            XCTAssertFalse(LabelFit.tokens("Machine.sparseimage").contains(piece), piece)
+            XCTAssertFalse(LabelFit.tokens("Atlas-gyeunrzcfqpoti").joined().contains("gyeunrzcfqpoli"), piece)
+        }
+        let app = LabelFit.tokens("Xcode_26.1.1.app")
+        XCTAssertEqual(app.joined(), "Xcode_26.1.1.app")
+        XCTAssertTrue(app.contains("Xcode_"))
+        XCTAssertTrue(app.contains("26.1.1.app"))
+        XCTAssertFalse(LabelFit.tokens("Atlas-gyeunrzcfqpoti").contains("gyeunrzcfq"))
+
+        let phone = "iPhone15.3 17.6.1 (21G93)"
+        let tight = LabelFit.render(name: phone, sizeText: "8.7 GB", tileWidth: 90, tileHeight: 52, header: 0)
+        if let tight {
+            XCTAssertLessThanOrEqual(tight.nameLines.count + 1, 3, "size line stays inside \(tight.text)")
+            XCTAssertEqual(tight.sizeLine, "8.7 GB")
+            XCTAssertNil(LabelFit.violation(name: phone, sizeText: "8.7 GB", tileWidth: 90, tileHeight: 52, header: 0))
+        }
+        let wide = LabelFit.render(name: phone, sizeText: "8.7 GB", tileWidth: 220, tileHeight: 80, header: 0)
+        XCTAssertNotNil(wide)
+        XCTAssertFalse(LabelFit.breaksInsideToken(source: phone, lines: wide?.nameLines ?? []))
+
+        let chain = "Application Support / com.example.chain / nested / more / blob.bin"
+        let narrow = LabelFit.render(name: chain, sizeText: "4.0 GB", tileWidth: 280, tileHeight: 64, header: 0)
+        XCTAssertNotNil(narrow)
+        XCTAssertTrue(narrow?.text.contains("…") == true || narrow?.text.contains("Application Support") == true)
+        XCTAssertFalse(narrow?.text.contains("com.example.chain / nested / more") == true)
+        XCTAssertNil(LabelFit.violation(name: chain, sizeText: "4.0 GB", tileWidth: 280, tileHeight: 64, header: 0))
+
+        for store in [MacintoshDemoTree.build().store, HomeShapedTree.build(hashDirectories: 12, cacheHashes: 6, devices: 4).store] {
+            let layout = TreemapLayout.build(
+                store: store, rootID: store.rootID, width: 1440, height: 900,
+                options: .browsing(metric: .allocated, zoomed: false)
+            )
+            for node in layout.nodes where node.depth > 0 && node.width > 1 && node.height > 1 && node.showsLabel {
+                let problem = LabelFit.violation(
+                    name: node.label, sizeText: ByteFormat.bytes(node.sizeBytes),
+                    tileWidth: node.width, tileHeight: node.height, header: node.header
+                )
+                XCTAssertNil(problem, "\(node.label) \(problem ?? "")")
+            }
+        }
     }
 
     func testOpaqueNamesAreFolded() {

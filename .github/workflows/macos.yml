@@ -160,14 +160,9 @@ jobs:
             /tmp/quadrat-messy/messy-dark.png
           if-no-files-found: error
 
-      - name: Side by side and perf notes
+      - name: Perf notes
         run: |
           set -euo pipefail
-          swiftc scripts/side_by_side.swift -o /tmp/side_by_side
-          /tmp/side_by_side \
-            scripts/fixtures/mockup-dark.png \
-            /tmp/quadrat-snapshots/screen-4-dark.png \
-            /tmp/quadrat-volume/side-by-side.png
           python3 - <<'PY'
           import json
           from pathlib import Path
@@ -180,13 +175,17 @@ jobs:
           main = load("/tmp/quadrat-perf/perf.json")
           messy = load("/tmp/quadrat-messy/perf.json")
           wide = load("/tmp/quadrat-zoom/perf.json")
+          def triple(block):
+              present = block["e2e_present_ms"]
+              return (
+                  f"handler p99 {block['handler_ms']['p99']:.3f} "
+                  f"commit p99 {block['commit_ms']['p99']:.3f} "
+                  f"e2e p50 {present['p50']:.3f} p99 {present['p99']:.3f} "
+                  f"hz {present.get('displayHz', 0):.1f}"
+              )
           if main:
               frames = main["frames"]
-              lines.append(
-                  f"main hover p50 {frames['hoverP50Ms']:.3f} ms p99 {frames['hoverP99Ms']:.3f} ms "
-                  f"frame p50 {frames['hoverFrameP50Ms']:.3f} ms p99 {frames['hoverFrameP99Ms']:.3f} ms "
-                  f"n={frames['hoverSamples']} scale {frames['backingScale']}"
-              )
+              lines.append(f"main {triple(frames)} scale {frames['backingScale']}")
               lines.append(
                   f"main zoom p50 {frames.get('zoomP50Ms', 0):.3f} ms p99 {frames.get('zoomP99Ms', 0):.3f} ms"
               )
@@ -197,8 +196,7 @@ jobs:
               )
           if messy:
               lines.append(
-                  f"messy hover p50 {messy['hoverP50Ms']:.3f} ms p99 {messy['hoverP99Ms']:.3f} ms "
-                  f"frame p50 {messy['hoverFrameP50Ms']:.3f} ms p99 {messy['hoverFrameP99Ms']:.3f} ms "
+                  f"messy {triple(messy)} "
                   f"zoom p50 {messy.get('zoomP50Ms', 0):.3f} ms p99 {messy['zoomP99Ms']:.3f} ms "
                   f"footprint {messy['peakRSSBytes']}"
               )

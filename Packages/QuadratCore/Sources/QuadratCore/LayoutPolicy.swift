@@ -22,7 +22,7 @@ public enum ChainCollapse {
     }
 
     /// Directories that contain a single directory collapse into that leaf.
-    /// `Users / jxzheng / Library` is one header; the leaf's children are what get drawn.
+    /// `Users / <user> / Library` is one header; the leaf's children are what get drawn.
     public static func resolve(store: NodeStore, start: UInt32, metric: SizeMetric, limit: Int = 16) -> Chain {
         var leaf = start
         var names = [store.name(of: start)]
@@ -137,6 +137,20 @@ public enum ChainCollapse {
 }
 
 public enum LabelFit {
+    public struct Rendered: Equatable, Sendable {
+        public var nameLines: [String]
+        public var sizeLine: String
+        /// Name and size share one line. The size is still complete.
+        public var combined: Bool
+        /// Explicit lines. Breaks are only at tokens, and the size is never clipped.
+        public var text: String {
+            if combined, let name = nameLines.first {
+                return "\(name)  \(sizeLine)"
+            }
+            return (nameLines + [sizeLine]).joined(separator: "\n")
+        }
+    }
+
     /// Both the full name and the size have to fit. Anything else gets no label.
     public static func fits(
         name: String,
@@ -146,36 +160,166 @@ public enum LabelFit {
         header: Double,
         inset: Double = 8
     ) -> Bool {
-        guard !name.isEmpty, tileWidth > inset * 2, tileHeight > 4 else { return false }
-        if tooThin(width: tileWidth, height: tileHeight) { return false }
-        let nameWidth = Double(name.count) * 7.6
-        let sizeWidth = Double(sizeText.count) * 6.8
+        render(name: name, sizeText: sizeText, tileWidth: tileWidth, tileHeight: tileHeight, header: header, inset: inset) != nil
+    }
+
+    /// Lines the view is allowed to draw. Nil when the name or the size would clip.
+    public static func render(
+        name: String,
+        sizeText: String,
+        tileWidth: Double,
+        tileHeight: Double,
+        header: Double,
+        inset: Double = 8
+    ) -> Rendered? {
+        guard !name.isEmpty, tileWidth > inset * 2, tileHeight > 4 else { return nil }
+        if tooThin(width: tileWidth, height: tileHeight) { return nil }
         let available = tileWidth - inset * 2
-        // A chain is one line. Wrapping "Containers / com.docker…" looks like a clipped path.
-        if name.contains(" / ") {
-            let line = nameWidth + sizeWidth + 10
-            if header > 0 { return header >= 18 && line <= available }
-            return line <= available && tileHeight >= minLabelHeight
+        guard textWidth(sizeText, size: true) <= available else { return nil }
+        let budget = lineBudget(tileHeight: tileHeight, header: header)
+        guard budget.nameLines >= 1 else { return nil }
+        for candidate in displayNames(name) {
+            if let lines = wrap(candidate, available: available, maxLines: budget.nameLines),
+               lines.count + 1 <= budget.totalLines {
+                return Rendered(nameLines: lines, sizeLine: sizeText, combined: false)
+            }
+            if budget.sharedLine,
+               textWidth(candidate) + textWidth(sizeText, size: true) + 10 <= available {
+                return Rendered(nameLines: [candidate], sizeLine: sizeText, combined: true)
+            }
         }
-        if header > 0 {
-            if header >= 18 && nameWidth + sizeWidth + 10 <= available { return true }
-            // Name on the first line, size on the second. Both are complete.
-            return header >= 32 && nameWidth <= available && sizeWidth <= available
+        return nil
+    }
+
+    /// Why a drawn label is illegal. Nil when the lines are whole tokens and the size is intact.
+    public static func violation(
+        name: String,
+        sizeText: String,
+        tileWidth: Double,
+        tileHeight: Double,
+        header: Double
+    ) -> String? {
+        guard let drawn = render(
+            name: name, sizeText: sizeText, tileWidth: tileWidth, tileHeight: tileHeight, header: header
+        ) else {
+            return "no fitting label"
         }
-        if sizeWidth > available { return false }
-        if nameWidth <= available {
-            return tileHeight >= minLabelHeight
+        if drawn.sizeLine != sizeText { return "size line changed" }
+        if drawn.nameLines.isEmpty { return "missing name" }
+        let shown = drawn.nameLines.joined(separator: "")
+        if shown.contains("…") {
+            let parts = name.components(separatedBy: " / ")
+            let allowed = parts.count >= 3 ? "\(parts[0]) / … / \(parts[parts.count - 1])" : ""
+            let collapsed = drawn.nameLines.joined(separator: " ").replacingOccurrences(of: "  ", with: " ")
+            if collapsed.replacingOccurrences(of: " / ", with: "/") != allowed.replacingOccurrences(of: " / ", with: "/")
+                && !drawn.nameLines.joined(separator: " / ").contains(allowed) {
+                // The ellipsis form is only legal as first / … / last, possibly wrapped.
+                let flat = drawn.nameLines.joined().replacingOccurrences(of: " ", with: "")
+                let expect = allowed.replacingOccurrences(of: " ", with: "")
+                if flat != expect { return "ellipsis is not a chain collapse" }
+            }
         }
-        // A tall tile may wrap the full name onto two or three lines. The whole
-        // string stays; a fourth line would clip, so that tile stays unlabeled.
-        guard available > 24 else { return false }
-        let lines = Int((nameWidth / available).rounded(.up))
-        if lines < 2 || lines > 3 { return false }
-        return tileHeight >= Double(lines) * 16 + 18
+        if breaksInsideToken(source: name, lines: drawn.nameLines) {
+            return "mid-token break"
+        }
+        return nil
     }
 
     public static let minLabelWidth: Double = 40
     public static let minLabelHeight: Double = 36
+
+    private static func lineBudget(tileHeight: Double, header: Double) -> (nameLines: Int, totalLines: Int, sharedLine: Bool) {
+        let line: Double = 16
+        if header > 0 {
+            let total = max(1, Int(header / line))
+            return (max(1, total - 1), total, total == 1 || header < 32)
+        }
+        let total = max(1, Int((tileHeight - 8) / line))
+        return (max(1, total - 1), total, false)
+    }
+
+    /// Full chain, then `first / … / last` when the chain has a hidden middle.
+    private static func displayNames(_ name: String) -> [String] {
+        var options = [name]
+        let parts = name.components(separatedBy: " / ").filter { !$0.isEmpty }
+        if parts.count >= 3 {
+            // A long chain prefers first / … / last. The full path is used only when that does not fit.
+            options.insert("\(parts[0]) / … / \(parts[parts.count - 1])", at: 0)
+        }
+        return options
+    }
+
+    private static func wrap(_ name: String, available: Double, maxLines: Int) -> [String]? {
+        let words = tokens(name)
+        guard !words.isEmpty, maxLines >= 1 else { return nil }
+        var lines: [String] = []
+        var line = ""
+        for word in words {
+            if textWidth(word) > available { return nil }
+            let candidate = line.isEmpty ? word : line + word
+            if textWidth(candidate) <= available {
+                line = candidate
+            } else {
+                lines.append(line)
+                line = word
+                if lines.count >= maxLines { return nil }
+            }
+        }
+        if !line.isEmpty { lines.append(line) }
+        return lines.count <= maxLines ? lines : nil
+    }
+
+    /// Break only on spaces, ` / `, `-`, and `_`. A hash-like segment stays one word.
+    static func tokens(_ name: String) -> [String] {
+        var tokens: [String] = []
+        let segments = name.components(separatedBy: " / ")
+        for (index, segment) in segments.enumerated() {
+            if index > 0 { tokens.append(" / ") }
+            if segment == "…" || OpaqueName.isHashOrUUID(segment) {
+                tokens.append(segment)
+                continue
+            }
+            var word = ""
+            for character in segment {
+                word.append(character)
+                if character == " " || character == "-" || character == "_" {
+                    tokens.append(word)
+                    word = ""
+                }
+            }
+            if !word.isEmpty { tokens.append(word) }
+        }
+        return tokens.filter { !$0.isEmpty }
+    }
+
+    /// True when a drawn line cuts a token that `tokens` would have kept whole.
+    public static func breaksInsideToken(source: String, lines: [String]) -> Bool {
+        let allowed = tokens(displayNames(source).first ?? source)
+        let collapsed = tokens(displayNames(source).last ?? source)
+        return !covers(lines, with: allowed) && !covers(lines, with: collapsed)
+    }
+
+    private static func covers(_ lines: [String], with tokens: [String]) -> Bool {
+        let flat = lines.joined()
+        var built = ""
+        var index = 0
+        for token in tokens {
+            if index >= lines.count && built == flat { return true }
+            let next = built + token
+            if flat.hasPrefix(next) {
+                built = next
+                continue
+            }
+            // A line boundary may fall only on a token boundary, so the join of lines
+            // must equal the join of a whole-token prefix.
+            return false
+        }
+        return built == flat
+    }
+
+    private static func textWidth(_ text: String, size: Bool = false) -> Double {
+        Double(text.count) * (size ? 6.8 : 7.6)
+    }
 
     /// A strip this small cannot hold a name and a size, so it must not be drawn.
     public static func tooThin(width: Double, height: Double) -> Bool {

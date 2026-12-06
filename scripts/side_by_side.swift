@@ -1,9 +1,10 @@
 import AppKit
 
 let arguments = CommandLine.arguments
-guard arguments.count == 4 else {
-    fputs("usage: side_by_side left.png right.png out.png\n", stderr)
-    exit(1)
+// The design mockup is not in the repo. With no mockup path, this does nothing.
+if arguments.count < 4 || arguments[1].isEmpty {
+    fputs("side_by_side: no mockup path, nothing to write\n", stderr)
+    exit(0)
 }
 
 guard let left = NSImage(contentsOf: URL(fileURLWithPath: arguments[1])),

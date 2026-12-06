@@ -117,6 +117,9 @@ public struct TreemapLayout: Equatable, Sendable {
         layout.root = layout.place(store: store, id: rootID, x: 0, y: 0, width: width, height: height, depth: 0)
         layout.absorbSingleChildFolders(store: store)
         layout.fillEmptyHeaders(store: store)
+        if layout.options.maxHeaderDepth == 0 {
+            layout.openLargeLeaves(store: store)
+        }
         layout.ensureEveryVisibleTileIsLabelled(store: store)
         layout.collapseEmptyHeaders(store: store)
         layout.index = TileGrid.build(nodes: layout.nodes, root: layout.root)
@@ -233,6 +236,52 @@ public struct TreemapLayout: Equatable, Sendable {
         }
     }
 
+
+    /// A tile that covers a large part of the map is not left as a blank slab.
+    /// It opens one level of its biggest children even when the depth cap has been reached.
+    private mutating func openLargeLeaves(store: NodeStore) {
+        guard nodes.indices.contains(root) else { return }
+        let rootArea = max(1, nodes[root].width * nodes[root].height)
+        let cutoff = rootArea * 0.10
+        for index in nodes.indices {
+            let node = nodes[index]
+            guard node.depth > 0, node.depth < 3, node.width > 1, node.height > 1 else { continue }
+            guard node.width * node.height >= cutoff else { continue }
+            guard !node.isRemainder, !TileFold.isRemainder(node.id), !TileFold.isFiles(node.id) else { continue }
+            if BundleLeaf.isLeaf(store.name(of: node.id)) { continue }
+            var visibleKids = 0
+            if node.childCount > 0 {
+                let start = node.childStart
+                let end = start + node.childCount
+                if start >= 0, end <= childIndex.count {
+                    for slot in start..<end {
+                        let child = childIndex[slot]
+                        if nodes.indices.contains(child), nodes[child].width > 1, nodes[child].height > 1 {
+                            visibleKids += 1
+                        }
+                    }
+                }
+            }
+            guard visibleKids == 0 else { continue }
+            guard store.isDirectory(node.id) else { continue }
+            let hasChild = Int(node.id) < store.firstChild.count && store.firstChild[Int(node.id)] != 0
+            guard hasChild else { continue }
+            var label = nodes[index].label
+            var header = headerHeight(for: label, bytes: node.sizeBytes, width: node.width, height: node.height)
+            if header == 0 {
+                label = store.name(of: node.id)
+                header = headerHeight(for: label, bytes: node.sizeBytes, width: node.width, height: node.height)
+            }
+            guard header > 0 else { continue }
+            nodes[index].label = label
+            nodes[index].header = header
+            _ = installChildren(
+                store: store, index: index, parent: node.id,
+                x: node.x, y: node.y, width: node.width, height: node.height,
+                depth: node.depth, header: header
+            )
+        }
+    }
 
     /// A visible tile must draw a full name and size. Try a shorter name or drop the
     /// header; hide only slivers that cannot hold a label.

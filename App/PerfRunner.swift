@@ -1,4 +1,6 @@
 import AppKit
+import CoreGraphics
+import CoreVideo
 import Darwin
 import Foundation
 import QuadratCore
@@ -274,6 +276,10 @@ enum RenderBench {
         var hoverP99Ms: Double
         var hoverFrameP50Ms: Double
         var hoverFrameP99Ms: Double
+        var e2eP50Ms: Double = 0
+        var e2eP99Ms: Double = 0
+        var e2eSamples: Int = 0
+        var displayHz: Double = 0
         var zoomP50Ms: Double
         var zoomP99Ms: Double
         var hoverSamples: Int
@@ -284,19 +290,21 @@ enum RenderBench {
 
         var json: [String: Any] {
             [
-                "hoverP50Ms": hoverP50Ms,
-                "hoverP99Ms": hoverP99Ms,
-                "hoverFrameP50Ms": hoverFrameP50Ms,
-                "hoverFrameP99Ms": hoverFrameP99Ms,
+                "handler_ms": ["p50": hoverP50Ms, "p99": hoverP99Ms, "samples": hoverSamples],
+                "commit_ms": ["p50": hoverFrameP50Ms, "p99": hoverFrameP99Ms, "samples": hoverSamples],
+                "e2e_present_ms": [
+                    "p50": e2eP50Ms,
+                    "p99": e2eP99Ms,
+                    "samples": e2eSamples,
+                    "displayHz": displayHz
+                ],
                 "zoomP50Ms": zoomP50Ms,
                 "zoomP99Ms": zoomP99Ms,
-                "hoverSamples": hoverSamples,
-                "hoverFrameSamples": hoverSamples,
                 "zoomSamples": zoomSamples,
                 "layoutMs": layoutMs,
                 "backingScale": backingScale,
                 "hoverDrawCount": hoverDrawCount,
-                "method": "mouseMoved to rendered highlight and card at 2x, signpost hover-present"
+                "method": "handler_ms is mouseMoved; commit_ms adds displayIfNeeded; e2e_present_ms is CGEvent creation to the next CVDisplayLink host time"
             ]
         }
     }
@@ -431,12 +439,17 @@ enum RenderBench {
             CATransaction.flush()
             zoomTimes.append((CACurrentMediaTime() - started) * 1000)
         }
+        let presented = hoverSamples >= 200 ? measurePresented(view: view, window: window, points: points, samples: 80) : Presented(times: [], hertz: 0)
         window.orderOut(nil)
         return Result(
             hoverP50Ms: percentile(hoverTimes, 0.50),
             hoverP99Ms: percentile(hoverTimes, 0.99),
             hoverFrameP50Ms: percentile(frameTimes, 0.50),
             hoverFrameP99Ms: percentile(frameTimes, 0.99),
+            e2eP50Ms: percentile(presented.times, 0.50),
+            e2eP99Ms: percentile(presented.times, 0.99),
+            e2eSamples: presented.times.count,
+            displayHz: presented.hertz,
             zoomP50Ms: percentile(zoomTimes, 0.50),
             zoomP99Ms: percentile(zoomTimes, 0.99),
             hoverSamples: hoverTimes.count,
@@ -447,11 +460,137 @@ enum RenderBench {
         )
     }
 
+    private struct Presented {
+        var times: [Double]
+        var hertz: Double
+    }
+
+    /// Window on screen. Each sample posts a real mouse-move and waits for the next display link.
+    private static func measurePresented(view: TreemapMapView, window: NSWindow, points: [CGPoint], samples: Int) -> Presented {
+        window.setFrame(NSRect(x: 80, y: 80, width: view.bounds.width, height: view.bounds.height), display: true)
+        window.orderFrontRegardless()
+        window.makeKeyAndOrderFront(nil)
+        let clock = DisplayClock()
+        guard clock.start() else { return Presented(times: [], hertz: 0) }
+        let warmup = Date().addingTimeInterval(0.4)
+        while Date() < warmup && clock.latest() == 0 {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+        var times: [Double] = []
+        times.reserveCapacity(samples)
+        for sample in 0..<samples {
+            let point = points[sample % points.count]
+            let windowPoint = view.convert(point, to: nil)
+            let appKit = window.convertPoint(toScreen: windowPoint)
+            let primaryHeight = (NSScreen.screens.first ?? NSScreen.main)?.frame.height ?? 0
+            let cgPoint = CGPoint(x: appKit.x, y: primaryHeight - appKit.y)
+            CGWarpMouseCursorPosition(cgPoint)
+            guard let event = CGEvent(
+                mouseEventSource: nil,
+                mouseType: .mouseMoved,
+                mouseCursorPosition: cgPoint,
+                mouseButton: .left
+            ) else { continue }
+            let created = CACurrentMediaTime()
+            event.timestamp = created
+            let before = clock.latest()
+            event.post(tap: .cghidEventTap)
+            if let delivered = NSEvent.mouseEvent(
+                with: .mouseMoved,
+                location: windowPoint,
+                modifierFlags: [],
+                timestamp: created,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: sample,
+                clickCount: 0,
+                pressure: 0
+            ) {
+                window.sendEvent(delivered)
+            }
+            var presented = 0.0
+            let deadline = Date().addingTimeInterval(0.08)
+            while Date() < deadline {
+                RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.002))
+                let host = clock.latest()
+                if host != 0, host != before {
+                    presented = DisplayClock.seconds(host)
+                    break
+                }
+            }
+            if presented > created {
+                times.append((presented - created) * 1000)
+            }
+        }
+        let hertz = clock.hertz
+        clock.stop()
+        return Presented(times: times, hertz: hertz)
+    }
+
     private static func percentile(_ values: [Double], _ p: Double) -> Double {
         guard !values.isEmpty else { return 0 }
         let sorted = values.sorted()
         let rank = Int((Double(sorted.count - 1) * p).rounded(.up))
         return sorted[min(sorted.count - 1, max(0, rank))]
+    }
+}
+
+private final class DisplayClock {
+    private var link: CVDisplayLink?
+    private let lock = NSLock()
+    private var lastHost: UInt64 = 0
+    private var previous: UInt64 = 0
+    private var intervals: [Double] = []
+
+    func start() -> Bool {
+        var created: CVDisplayLink?
+        guard CVDisplayLinkCreateWithActiveCGDisplays(&created) == kCVReturnSuccess, let created else { return false }
+        link = created
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        CVDisplayLinkSetOutputCallback(created, { _, _, outTime, _, _, user in
+            guard let user else { return kCVReturnSuccess }
+            let clock = Unmanaged<DisplayClock>.fromOpaque(user).takeUnretainedValue()
+            clock.record(outTime.pointee.hostTime)
+            return kCVReturnSuccess
+        }, context)
+        return CVDisplayLinkStart(created) == kCVReturnSuccess
+    }
+
+    func stop() {
+        if let link { CVDisplayLinkStop(link) }
+    }
+
+    func latest() -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastHost
+    }
+
+    var hertz: Double {
+        lock.lock()
+        defer { lock.unlock() }
+        guard intervals.count >= 4 else { return 0 }
+        let sorted = intervals.sorted()
+        let mid = sorted[sorted.count / 2]
+        return mid > 0 ? (1 / mid) : 0
+    }
+
+    static func seconds(_ host: UInt64) -> CFTimeInterval {
+        var info = mach_timebase_info_data_t()
+        mach_timebase_info(&info)
+        let nanos = Double(host) * Double(info.numer) / Double(info.denom)
+        return nanos / 1_000_000_000
+    }
+
+    private func record(_ host: UInt64) {
+        lock.lock()
+        if previous != 0 {
+            let gap = Self.seconds(host) - Self.seconds(previous)
+            if gap > 0.004, gap < 0.05 { intervals.append(gap) }
+        }
+        previous = host
+        lastHost = host
+        lock.unlock()
     }
 }
 

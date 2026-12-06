@@ -285,32 +285,24 @@ final class TreemapMapView: NSView {
                 if tile.hatched {
                     addHatch(to: box, size: rect.size, scale: scale)
                 }
-                if tile.header > 1, tile.showsLabel {
+                let drawn = tile.showsLabel ? LabelFit.render(
+                    name: tile.name, sizeText: tile.sizeText,
+                    tileWidth: rect.width, tileHeight: rect.height, header: tile.header
+                ) : nil
+                if tile.header > 1, drawn != nil {
                     band.isHidden = false
                     band.frame = CGRect(x: 0, y: 0, width: rect.width, height: tile.header)
                     band.backgroundColor = NSColor.black.withAlphaComponent(scheme == .dark ? 0.28 : 0.16).cgColor
                     label.frame = CGRect(x: 8, y: 1, width: max(0, rect.width - 16), height: max(0, tile.header - 2))
-                    let headerAvailable = max(0, rect.width - 16)
-                    let nameWidth = Double(tile.name.count) * 7.6
-                    let sizeWidth = Double(tile.sizeText.count) * 6.8
-                    if nameWidth + sizeWidth + 10 <= headerAvailable {
-                        label.string = "\(tile.name)  \(tile.sizeText)"
-                        label.isWrapped = false
-                    } else {
-                        label.string = "\(tile.name)\n\(tile.sizeText)"
-                        label.isWrapped = true
-                    }
                 } else {
                     band.isHidden = true
-                    let nameWidth = Double(tile.name.count) * 7.6
-                    let available = max(0, rect.width - 16)
-                    let wraps = nameWidth > available && tile.height >= 56
-                    let textHeight = wraps ? min(64, max(0, tile.height - 8)) : min(34, max(0, tile.height - 8))
-                    label.frame = CGRect(x: 8, y: 6, width: available, height: textHeight)
-                    label.string = "\(tile.name)\n\(tile.sizeText)"
-                    label.isWrapped = true
+                    let lines = max(1, drawn?.nameLines.count ?? 1) + 1
+                    let textHeight = min(rect.height - 8, CGFloat(lines) * 16)
+                    label.frame = CGRect(x: 8, y: 6, width: max(0, rect.width - 16), height: max(0, textHeight))
                 }
-                label.isHidden = !tile.showsLabel || tile.name.isEmpty
+                label.string = drawn?.text ?? ""
+                label.isWrapped = false
+                label.isHidden = drawn == nil || tile.name.isEmpty
                 label.contentsScale = scale
                 label.truncationMode = .none
             } else {

@@ -10,10 +10,16 @@ def main() -> None:
     path = sys.argv[1]
     report = json.load(open(path))
     scan = report["scan"]
-    print(f"hover p99 {report['hoverP99Ms']:.3f} ms n={report['hoverSamples']}")
+    handler = report["handler_ms"]
+    commit = report["commit_ms"]
+    present = report["e2e_present_ms"]
     print(
-        f"hover frame p50 {report['hoverFrameP50Ms']:.3f} ms "
-        f"p99 {report['hoverFrameP99Ms']:.3f} ms"
+        f"handler p50 {handler['p50']:.3f} p99 {handler['p99']:.3f} n={handler['samples']}"
+    )
+    print(f"commit p50 {commit['p50']:.3f} p99 {commit['p99']:.3f}")
+    print(
+        f"e2e present p50 {present['p50']:.3f} p99 {present['p99']:.3f} "
+        f"n={present['samples']} hz {present.get('displayHz', 0):.1f}"
     )
     print(f"zoom p50 {report.get('zoomP50Ms', 0):.3f} ms p99 {report['zoomP99Ms']:.3f} ms n={report['zoomSamples']}")
     print(f"layout {report['layoutMs']:.3f} ms")
@@ -22,10 +28,11 @@ def main() -> None:
         f"items/s {scan['itemsPerSecond']:.0f}"
     )
     print(f"backing scale {report.get('backingScale')} hover draws {report.get('hoverDrawCount')}")
-    assert report["hoverSamples"] >= 500
-    assert report["hoverP99Ms"] < 4, "hover p99"
-    assert report["hoverFrameSamples"] >= 500
-    assert report["hoverFrameP99Ms"] < 16, "hover frame p99"
+    assert handler["samples"] >= 500
+    assert handler["p99"] < 4, "handler p99"
+    assert commit["p99"] < 16, "commit p99"
+    assert present["samples"] >= 40, "e2e samples"
+    assert present["p99"] < 16.7, "e2e present p99"
     assert report["zoomP99Ms"] < 8, "zoom p99"
     assert report["peakRSSBytes"] < 100 * 1024 * 1024, "footprint"
     assert scan["itemsPerSecond"] >= 250_000, "scan rate"

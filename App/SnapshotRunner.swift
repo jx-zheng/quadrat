@@ -267,6 +267,20 @@ enum SnapshotRunner {
                 unlabeled += 1
             }
         }
+        var broken = 0
+        for tile in picture.tiles where tile.showsLabel && tile.width > 1 && tile.height > 1 {
+            if let problem = LabelFit.violation(
+                name: tile.name, sizeText: tile.sizeText,
+                tileWidth: tile.width, tileHeight: tile.height, header: tile.header
+            ) {
+                broken += 1
+                FileHandle.standardError.write(Data("labelBreak \(problem) \(tile.name) \(Int(tile.width))x\(Int(tile.height))\n".utf8))
+            }
+        }
+        if broken > 0 {
+            FileHandle.standardError.write(Data("labelBreaks \(broken) in \(context)\n".utf8))
+            exit(1)
+        }
         if unlabeled > 0 {
             let names = picture.tiles.filter { tile in
                 let fits = LabelFit.fits(
@@ -321,6 +335,15 @@ enum SnapshotRunner {
         FileHandle.standardError.write(Data("hoverCardMissesTile \(tile.name)\n".utf8))
     }
 
+    /// screen-4, the volume root, and home, at 2880×1800 (2× of 1440×900).
+    private static func wantsRetinaCopy(_ url: URL) -> Bool {
+        let name = url.deletingPathExtension().lastPathComponent
+        if name.hasPrefix("screen-4-") { return true }
+        if name == "volume-light" || name == "volume-dark" { return true }
+        if name.hasPrefix("home-") && !name.contains("drill") { return true }
+        return false
+    }
+
     /// A real window-server capture, not a view bitmap.
     private static func captureWindow(_ window: NSWindow, to url: URL) -> Bool {
         let id = window.windowNumber
@@ -370,6 +393,11 @@ enum SnapshotRunner {
             ) else { return false }
             rep.size = NSSize(width: 1440, height: 900)
             host.cacheDisplay(in: points, to: rep)
+            if wantsRetinaCopy(url), let retina = rep.representation(using: .png, properties: [:]) {
+                let base = url.deletingPathExtension().lastPathComponent
+                let dest = url.deletingLastPathComponent().appendingPathComponent("\(base)@2x.png")
+                try? retina.write(to: dest)
+            }
             window.orderFrontRegardless()
             for _ in 0..<4 {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.05))
