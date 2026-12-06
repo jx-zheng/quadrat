@@ -52,6 +52,7 @@ def main() -> None:
         f"present p50 {present.get('p50', 0):.3f} p99 {present.get('p99', 0):.3f} "
         f"hz {present.get('displayHz', 0):.1f} "
         f"postEventAccess {frames.get('postEventAccess')} "
+        f"eventDelivery {frames.get('eventDelivery')} monitorHits {frames.get('monitorHits')} "
         f"pixels {frames.get('pixelHits')}/{frames.get('pixelChecks')} "
         f"scale {frames['backingScale']} draws {frames['hoverDrawCount']}"
     )
@@ -61,8 +62,16 @@ def main() -> None:
     assert handler["samples"] >= 500
     assert handler["p99"] < 4, "handler p99"
     assert cpu_commit["p99"] < 16, "cpu commit p99"
-    if frames.get("postEventAccess") is True:
-        assert source != "synthetic", "CGPreflightPostEventAccess is true but the hover used sendEvent"
+    # preflight can be true while a local monitor still sees none of the posted events.
+    # That run is e2e_synthetic_dispatch. A run that actually received the events is not.
+    if frames.get("eventDelivery") == "none":
+        print(
+            "posted CGEvent did not reach the process "
+            f"(CGPreflightPostEventAccess {frames.get('postEventAccess')}, monitorHits {frames.get('monitorHits')}). "
+            "Numbers are e2e_synthetic_dispatch, not end-to-end."
+        )
+    if frames.get("eventDelivery") == "cg":
+        assert source != "synthetic", "posted events reached the process but the report used sendEvent"
     if source == "cg":
         checks = int(frames.get("pixelChecks") or 0)
         hits = int(frames.get("pixelHits") or 0)

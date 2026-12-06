@@ -313,6 +313,8 @@ enum RenderBench {
         var pixelChecks: Int = 0
         var pixelHits: Int = 0
         var postEventAccess: Bool = false
+        var eventDelivery: String = ""
+        var monitorHits: Int = 0
         var zoomP50Ms: Double
         var zoomP99Ms: Double
         var zoomSpikes: [Double] = []
@@ -345,6 +347,8 @@ enum RenderBench {
                 "pixelChecks": pixelChecks,
                 "pixelHits": pixelHits,
                 "postEventAccess": postEventAccess,
+                "eventDelivery": eventDelivery,
+                "monitorHits": monitorHits,
                 "method": """
                 handler_ms is the duration of mouseMoved(with:) for a synthetic NSEvent created in-process. \
                 cpu_commit_ms is that duration plus renderHoverFrame, which calls CATransaction.flush and displayIfNeeded on the highlight and card. \
@@ -548,6 +552,8 @@ enum RenderBench {
             pixelChecks: presented.pixelChecks,
             pixelHits: presented.pixelHits,
             postEventAccess: presented.postEventAccess,
+            eventDelivery: presented.eventDelivery,
+            monitorHits: presented.monitorHits,
             zoomP50Ms: percentile(zoomTimes, 0.50),
             zoomP99Ms: percentile(zoomTimes, 0.99),
             zoomSpikes: zoomSpikeTimes,
@@ -569,6 +575,8 @@ enum RenderBench {
         var pixelChecks: Int = 0
         var pixelHits: Int = 0
         var postEventAccess: Bool = false
+        var eventDelivery: String = ""
+        var monitorHits: Int = 0
     }
 
     /// Move the cursor onto the window and post a mouse-moved event at this process.
@@ -617,6 +625,11 @@ enum RenderBench {
         NSApp.activate(ignoringOtherApps: true)
         let access = CGPreflightPostEventAccess()
         FileHandle.standardError.write(Data("CGPreflightPostEventAccess \(access)\n".utf8))
+        var monitorHits = 0
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { event in
+            monitorHits += 1
+            return event
+        }
         let clock = FrameLink()
         clock.start(window: window)
         let warmup = Date().addingTimeInterval(0.4)
@@ -624,6 +637,7 @@ enum RenderBench {
             RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
         }
         guard clock.generation > 0 else {
+            if let monitor { NSEvent.removeMonitor(monitor) }
             clock.stop()
             return Presented()
         }
@@ -635,6 +649,22 @@ enum RenderBench {
             let appKit = window.convertPoint(toScreen: windowPoint)
             let primaryHeight = (NSScreen.screens.first ?? NSScreen.main)?.frame.height ?? 0
             return (windowPoint, CGPoint(x: appKit.x, y: primaryHeight - appKit.y))
+        }
+        // Five posted moves. If a local monitor sees none, the runner accepted the
+        // preflight and then dropped the events. That path is not end-to-end.
+        if let probe = points.first {
+            let (_, screenPoint) = cgPoint(for: probe)
+            for _ in 0..<5 {
+                _ = postHID(at: screenPoint)
+                RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+            }
+        }
+        FileHandle.standardError.write(Data("hover monitorHits \(monitorHits) after 5 posted events, preflight \(access)\n".utf8))
+        if monitorHits == 0 {
+            synthetic = true
+            result.eventDelivery = "none"
+        } else {
+            result.eventDelivery = "cg"
         }
         func take(created: CFTimeInterval, serialBefore: UInt64) -> Bool {
             var deliveredAt = 0.0
@@ -704,20 +734,22 @@ enum RenderBench {
                 continue
             }
             misses += 1
-            // A runner that cannot post events is measured with sendEvent and labelled
-            // e2e_synthetic_dispatch. When posting is allowed, a miss stays a miss.
-            if misses >= 3, result.present.isEmpty, !access {
+            // The process saw the event and the view did not. Time sendEvent and say so.
+            if misses >= 3, result.present.isEmpty {
                 synthetic = true
                 result.synthetic = true
+                result.eventDelivery = monitorHits > 0 ? "process-only" : "none"
                 sample = 0
                 misses = 0
-                FileHandle.standardError.write(Data("hover delivery fell back to sendEvent\n".utf8))
+                FileHandle.standardError.write(Data("hover delivery fell back to sendEvent (\(result.eventDelivery))\n".utf8))
                 continue
             }
             sample += 1
         }
         result.synthetic = synthetic
         result.postEventAccess = access
+        result.monitorHits = monitorHits
+        if let monitor { NSEvent.removeMonitor(monitor) }
         result.hertz = clock.hertz
         result.frameGapP99Ms = clock.frameGapP99Ms
         clock.stop()

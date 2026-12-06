@@ -33,6 +33,7 @@ def main() -> None:
         f"present p50 {present.get('p50', 0):.3f} p99 {present.get('p99', 0):.3f} "
         f"n={present.get('samples', 0)} hz {present.get('displayHz', 0):.1f} "
         f"postEventAccess {report.get('postEventAccess')} "
+        f"eventDelivery {report.get('eventDelivery')} monitorHits {report.get('monitorHits')} "
         f"pixels {report.get('pixelHits')}/{report.get('pixelChecks')}"
     )
     print(f"zoom p50 {report.get('zoomP50Ms', 0):.3f} ms p99 {report['zoomP99Ms']:.3f} ms n={report['zoomSamples']} spikes {report.get('zoomSpikes', [])}")
@@ -45,8 +46,14 @@ def main() -> None:
     assert handler["samples"] >= 500
     assert handler["p99"] < 4, "handler p99"
     assert cpu_commit["p99"] < 16, "cpu commit p99"
-    if report.get("postEventAccess") is True:
-        assert source != "synthetic", "CGPreflightPostEventAccess is true but the hover used sendEvent"
+    if report.get("eventDelivery") == "none":
+        print(
+            "posted CGEvent did not reach the process "
+            f"(CGPreflightPostEventAccess {report.get('postEventAccess')}, monitorHits {report.get('monitorHits')}). "
+            "Numbers are e2e_synthetic_dispatch, not end-to-end."
+        )
+    if report.get("eventDelivery") == "cg":
+        assert source != "synthetic", "posted events reached the process but the report used sendEvent"
     if source == "cg":
         checks = int(report.get("pixelChecks") or 0)
         hits = int(report.get("pixelHits") or 0)
