@@ -6,6 +6,27 @@ import json
 import sys
 
 
+def frame_ms(present: dict) -> float:
+    hz = float(present.get("displayHz") or 0)
+    if hz < 20 or hz > 240:
+        hz = 60.0
+    return 1000.0 / hz
+
+
+def present_block(block: dict) -> tuple[dict, str]:
+    if "present_ms" in block:
+        return block["present_ms"], "cg"
+    synthetic = block.get("e2e_synthetic_dispatch") or {}
+    return synthetic.get("present_ms") or {}, "synthetic"
+
+
+def named(block: dict, key: str) -> dict:
+    if key in block:
+        return block[key]
+    synthetic = block.get("e2e_synthetic_dispatch") or {}
+    return synthetic.get(key) or {}
+
+
 def main() -> None:
     report = json.load(open(sys.argv[1]))
     peak = report["rootScan"]["peakRSSBytes"]
@@ -13,14 +34,18 @@ def main() -> None:
     rate = report["directoryScan"]["itemsPerSecond"]
     frames = report["frames"]
     handler = frames["handler_ms"]
-    commit = frames["commit_ms"]
-    present = frames["e2e_present_ms"]
+    cpu_commit = frames.get("cpu_commit_ms") or frames["commit_ms"]
+    present, source = present_block(frames)
+    delivery = named(frames, "delivery_ms")
+    layer_commit = named(frames, "commit_ms")
     unlabeled = report["rootLayout"]["unlabeled"]
     print(
         f"root footprint {peak} resident {resident}; directory items/s {rate:.0f}; "
         f"handler p99 {handler['p99']:.3f} n={handler['samples']} "
-        f"commit p99 {commit['p99']:.3f} "
-        f"e2e p50 {present['p50']:.3f} p99 {present['p99']:.3f} "
+        f"cpu commit p99 {cpu_commit['p99']:.3f} "
+        f"{source} delivery p50 {delivery.get('p50', 0):.3f} p99 {delivery.get('p99', 0):.3f} "
+        f"commit p50 {layer_commit.get('p50', 0):.3f} p99 {layer_commit.get('p99', 0):.3f} "
+        f"present p50 {present.get('p50', 0):.3f} p99 {present.get('p99', 0):.3f} "
         f"hz {present.get('displayHz', 0):.1f} "
         f"scale {frames['backingScale']} draws {frames['hoverDrawCount']}"
     )
@@ -29,14 +54,12 @@ def main() -> None:
     assert rate >= 250000, "directory scan is slower than 250k items/s"
     assert handler["samples"] >= 500
     assert handler["p99"] < 4, "handler p99"
-    assert commit["p99"] < 16, "commit p99"
-    assert present["samples"] >= 40, "e2e samples"
-    # One nominal 60 Hz frame is 16.7 ms. The handler is under 1 ms, so the rest
-    # is the wait for the runner's virtual display. Two runs at a 60 Hz median
-    # presented at p50 13.5 and 16.0 ms, with p99 22 and 45 ms. A one-frame p99
-    # does not hold on that display. The median gate leaves room for that jitter.
-    assert present["p50"] < 21, "e2e present p50"
-    assert present["p99"] < 80, "e2e present did not reach a frame"
+    assert cpu_commit["p99"] < 16, "cpu commit p99"
+    assert present.get("samples", 0) >= 40, "e2e samples"
+    frame = frame_ms(present)
+    assert present["p50"] <= frame + 5, "e2e present p50"
+    assert present["p99"] <= 2 * frame + 0.05, "e2e present p99"
+    assert frames.get("zoomP99Ms", 99) < 8, "zoom p99"
     assert frames["backingScale"] >= 2
     assert frames["hoverDrawCount"] == 0
     assert unlabeled == 0, "unlabeled tiles on the volume"

@@ -42,6 +42,10 @@ final class TreemapMapView: NSView {
     private var layingOut = false
     /// Set once the pointer has moved. Snapshots pin a hover without this.
     var trackedCursor: CGPoint?
+    /// Increments on every delivered mouseMoved, including a move that stays on the same tile.
+    private(set) var hoverSerial: UInt64 = 0
+    private(set) var hoverChangedAt: CFTimeInterval = 0
+    private(set) var hoverCommittedAt: CFTimeInterval = 0
     var cardCopy: ((UInt32) -> HoverCardCopy)?
 
     /// The card is built once. Hover only moves it and replaces its text.
@@ -77,6 +81,12 @@ final class TreemapMapView: NSView {
         )
         cardLayer.isHidden = false
         CATransaction.commit()
+    }
+
+    /// True when the highlight layer is visible inside the view. Used to spot-check a present.
+    func highlightIsOnScreen() -> Bool {
+        guard !highlightLayer.isHidden, highlightLayer.frame.width > 4, highlightLayer.frame.height > 4 else { return false }
+        return bounds.intersects(highlightLayer.frame)
     }
 
     /// Rasterize the highlight and the card so the frame that shows them has been produced.
@@ -218,8 +228,11 @@ final class TreemapMapView: NSView {
         let point = convert(event.locationInWindow, from: nil)
         trackedCursor = point
         let id = moveHover(to: point)
+        hoverSerial &+= 1
+        hoverChangedAt = CACurrentMediaTime()
         positionCard(id: id, cursor: point)
         CATransaction.flush()
+        hoverCommittedAt = CACurrentMediaTime()
         Self.signposter.endInterval("hover-frame", frame)
         if id != lastNotified {
             lastNotified = id

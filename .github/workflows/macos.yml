@@ -175,18 +175,30 @@ jobs:
           main = load("/tmp/quadrat-perf/perf.json")
           messy = load("/tmp/quadrat-messy/perf.json")
           wide = load("/tmp/quadrat-zoom/perf.json")
-          def triple(block):
-              present = block["e2e_present_ms"]
+          def timings(block):
+              if "present_ms" in block:
+                  present = block["present_ms"]
+                  delivery = block.get("delivery_ms") or {}
+                  commit = block.get("commit_ms") or {}
+                  source = "cg"
+              else:
+                  synthetic = block.get("e2e_synthetic_dispatch") or {}
+                  present = synthetic.get("present_ms") or {}
+                  delivery = synthetic.get("delivery_ms") or {}
+                  commit = synthetic.get("commit_ms") or {}
+                  source = "synthetic"
+              cpu = block.get("cpu_commit_ms") or {}
               return (
                   f"handler p99 {block['handler_ms']['p99']:.3f} "
-                  f"commit p99 {block['commit_ms']['p99']:.3f} "
-                  f"e2e p50 {present['p50']:.3f} p99 {present['p99']:.3f} "
-                  f"hz {present.get('displayHz', 0):.1f} "
-                  f"frame gap p99 {present.get('frameGapP99Ms', 0):.3f}"
+                  f"cpu commit p99 {cpu.get('p99', 0):.3f} "
+                  f"{source} delivery p50 {delivery.get('p50', 0):.3f} p99 {delivery.get('p99', 0):.3f} "
+                  f"commit p50 {commit.get('p50', 0):.3f} p99 {commit.get('p99', 0):.3f} "
+                  f"present p50 {present.get('p50', 0):.3f} p99 {present.get('p99', 0):.3f} "
+                  f"hz {present.get('displayHz', 0):.1f}"
               )
           if main:
               frames = main["frames"]
-              lines.append(f"main {triple(frames)} scale {frames['backingScale']}")
+              lines.append(f"main {timings(frames)} scale {frames['backingScale']}")
               lines.append(
                   f"main zoom p50 {frames.get('zoomP50Ms', 0):.3f} ms p99 {frames.get('zoomP99Ms', 0):.3f} ms"
               )
@@ -197,7 +209,7 @@ jobs:
               )
           if messy:
               lines.append(
-                  f"messy {triple(messy)} "
+                  f"messy {timings(messy)} "
                   f"zoom p50 {messy.get('zoomP50Ms', 0):.3f} ms p99 {messy['zoomP99Ms']:.3f} ms "
                   f"footprint {messy['peakRSSBytes']}"
               )

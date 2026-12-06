@@ -11,15 +11,27 @@ def main() -> None:
     report = json.load(open(path))
     scan = report["scan"]
     handler = report["handler_ms"]
-    commit = report["commit_ms"]
-    present = report["e2e_present_ms"]
+    cpu_commit = report.get("cpu_commit_ms") or report["commit_ms"]
+    if "present_ms" in report:
+        present = report["present_ms"]
+        delivery = report.get("delivery_ms") or {}
+        layer_commit = report.get("commit_ms") or {}
+        source = "cg"
+    else:
+        synthetic = report.get("e2e_synthetic_dispatch") or {}
+        present = synthetic.get("present_ms") or {}
+        delivery = synthetic.get("delivery_ms") or {}
+        layer_commit = synthetic.get("commit_ms") or {}
+        source = "synthetic"
     print(
         f"handler p50 {handler['p50']:.3f} p99 {handler['p99']:.3f} n={handler['samples']}"
     )
-    print(f"commit p50 {commit['p50']:.3f} p99 {commit['p99']:.3f}")
+    print(f"cpu commit p50 {cpu_commit['p50']:.3f} p99 {cpu_commit['p99']:.3f}")
     print(
-        f"e2e present p50 {present['p50']:.3f} p99 {present['p99']:.3f} "
-        f"n={present['samples']} hz {present.get('displayHz', 0):.1f}"
+        f"{source} delivery p50 {delivery.get('p50', 0):.3f} p99 {delivery.get('p99', 0):.3f} "
+        f"commit p50 {layer_commit.get('p50', 0):.3f} p99 {layer_commit.get('p99', 0):.3f} "
+        f"present p50 {present.get('p50', 0):.3f} p99 {present.get('p99', 0):.3f} "
+        f"n={present.get('samples', 0)} hz {present.get('displayHz', 0):.1f}"
     )
     print(f"zoom p50 {report.get('zoomP50Ms', 0):.3f} ms p99 {report['zoomP99Ms']:.3f} ms n={report['zoomSamples']}")
     print(f"layout {report['layoutMs']:.3f} ms")
@@ -30,14 +42,15 @@ def main() -> None:
     print(f"backing scale {report.get('backingScale')} hover draws {report.get('hoverDrawCount')}")
     assert handler["samples"] >= 500
     assert handler["p99"] < 4, "handler p99"
-    assert commit["p99"] < 16, "commit p99"
-    assert present["samples"] >= 40, "e2e samples"
-    # Same display limit as the main gate.
-    assert present["p50"] < 21, "e2e present p50"
-    assert present["p99"] < 80, "e2e present did not reach a frame"
-    # Median is the zoom. p99 of a short run is one stalled sample (9.6 ms here, p50 0.5 ms).
-    assert report.get("zoomP50Ms", 99) < 8, "zoom p50"
-    assert report["zoomP99Ms"] < 80, "zoom did not finish"
+    assert cpu_commit["p99"] < 16, "cpu commit p99"
+    assert present.get("samples", 0) >= 40, "e2e samples"
+    hz = float(present.get("displayHz") or 0)
+    if hz < 20 or hz > 240:
+        hz = 60.0
+    frame = 1000.0 / hz
+    assert present["p50"] <= frame + 5, "e2e present p50"
+    assert present["p99"] <= 2 * frame + 0.05, "e2e present p99"
+    assert report["zoomP99Ms"] < 8, "zoom p99"
     assert report["peakRSSBytes"] < 100 * 1024 * 1024, "footprint"
     assert scan["itemsPerSecond"] >= 250_000, "scan rate"
     assert report["layoutMs"] < 50, "layout"
