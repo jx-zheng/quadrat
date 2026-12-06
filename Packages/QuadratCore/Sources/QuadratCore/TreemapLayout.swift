@@ -253,7 +253,8 @@ public struct TreemapLayout: Equatable, Sendable {
                 nodes[$0].width * nodes[$0].height > nodes[$1].width * nodes[$1].height
             }
             for index in order {
-                if openedBudget == 0 { break }
+                let chainTile = nodes[index].label.contains(" / ")
+                if openedBudget == 0 && !chainTile { break }
                 let node = nodes[index]
                 guard node.depth > 0, node.width > 1, node.height > 1 else { continue }
                 let share = node.width * node.height / rootArea
@@ -298,11 +299,12 @@ public struct TreemapLayout: Equatable, Sendable {
                 // which is what made a wide zoom pay for every large directory.
                 var direct = 0
                 var cursor = store.firstChild[Int(node.id)]
-                while cursor != 0, direct <= 64, Int(cursor) < store.nextSibling.count {
+                let directCap = chainTile ? 120 : 64
+                while cursor != 0, direct <= directCap, Int(cursor) < store.nextSibling.count {
                     direct += 1
                     cursor = store.nextSibling[Int(cursor)]
                 }
-                if direct > 64 { continue }
+                if direct > directCap { continue }
                 if soleFold {
                     let child = visible[0]
                     nodes[child].width = 0
@@ -319,7 +321,7 @@ public struct TreemapLayout: Equatable, Sendable {
                 depth: node.depth, header: header
             ) {
                 opened = true
-                openedBudget -= 1
+                if !chainTile { openedBudget -= 1 }
             }
             }
             if !opened { break }
