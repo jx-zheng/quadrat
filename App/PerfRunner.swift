@@ -142,7 +142,7 @@ enum PerfRunner {
         let frames = RenderBench.measureInteraction(
             store: store,
             hoverSamples: 80,
-            zoomSamples: 24,
+            zoomSamples: 120,
             width: 1440,
             height: 900,
             scale: 2,
@@ -344,7 +344,7 @@ enum RenderBench {
     }
 
     static func measure(store: NodeStore) -> Result {
-        measureInteraction(store: store, hoverSamples: 525, zoomSamples: 20, width: 1440, height: 900, scale: 2)
+        measureInteraction(store: store, hoverSamples: 525, zoomSamples: 120, width: 1440, height: 900, scale: 2)
     }
 
     /// Real mouse-moved events on a 2x layer-backed view. Hover must not redraw the tile bitmap.
@@ -352,7 +352,7 @@ enum RenderBench {
     static func measureInteraction(
         store: NodeStore,
         hoverSamples: Int = 525,
-        zoomSamples: Int = 40,
+        zoomSamples: Int = 120,
         width: Double = 1440,
         height: Double = 900,
         scale: CGFloat = 2,
@@ -446,15 +446,17 @@ enum RenderBench {
         let children = store.children(of: store.rootID).filter { store.isDirectory($0) }
         let targets = zoomIDs.isEmpty ? (children.isEmpty ? [store.rootID] : children) : zoomIDs
         // The first layout of a wide folder pays for layer allocation, and the first
-        // logical pass does too. Time the steady state of both metrics.
-        for target in targets {
-            for metric in [SizeMetric.allocated, SizeMetric.logical] {
-                let picture = MapPicture.make(
-                    store: store, root: target, width: width, height: height,
-                    metric: metric, scanned: nil, volumeUsed: nil, zoomed: true
-                )
-                view.show(picture: picture, scheme: .light)
-                CATransaction.flush()
+        // logical pass does too. Two passes, then the timed samples are the steady state.
+        for _ in 0..<2 {
+            for target in targets {
+                for metric in [SizeMetric.allocated, SizeMetric.logical] {
+                    let picture = MapPicture.make(
+                        store: store, root: target, width: width, height: height,
+                        metric: metric, scanned: nil, volumeUsed: nil, zoomed: true
+                    )
+                    view.show(picture: picture, scheme: .light)
+                    CATransaction.flush()
+                }
             }
         }
         var zoomTimes: [Double] = []
