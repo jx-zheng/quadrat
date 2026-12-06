@@ -186,6 +186,18 @@ public struct NodeStore: Equatable, Sendable {
         itemCount[Int(id)] = count
     }
 
+    /// Replace a generated directory name with a display name and clear `.opaqueName`.
+    /// The old bytes stay in the name blob. Callers do this after the peak sample.
+    public mutating func setDisplayName(_ id: UInt32, _ name: String) {
+        guard valid(id) else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.utf8.count <= 255 else { return }
+        let placed = names.add(trimmed)
+        nameOff[Int(id)] = placed.offset
+        nameLen[Int(id)] = placed.length
+        flagsRaw[Int(id)] &= ~NodeFlags.opaqueName.rawValue
+    }
+
     public func bytes(_ id: UInt32, _ metric: SizeMetric) -> UInt64 {
         guard valid(id) else { return 0 }
         switch metric {

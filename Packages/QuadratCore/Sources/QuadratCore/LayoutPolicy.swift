@@ -253,9 +253,16 @@ public enum LabelFit {
     }
 
     /// Drops a long alphanumeric tail after `-` or `_`. The kept piece is a whole token.
+    /// A watchOS or tvOS runtime keeps that product token, so the header is not `com-apple`.
     private static func readablePrefix(_ name: String) -> String? {
         let pieces = name.split(whereSeparator: { $0 == "-" || $0 == "_" }).map(String.init)
         guard pieces.count >= 2 else { return nil }
+        if let product = pieces.first(where: { piece in
+            let lower = piece.lowercased()
+            return lower.contains("watchos") || lower.contains("tvos")
+        }) {
+            return product
+        }
         let kept = pieces.filter { piece in
             let hashLike = piece.count >= 8 && piece.allSatisfy { $0.isLetter || $0.isNumber }
             return !hashLike

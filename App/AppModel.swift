@@ -429,8 +429,9 @@ final class AppModel: ObservableObject {
         let capacity = activeVolume?.capacity ?? 0
         let used = activeVolume?.used ?? nodeBytes(store.rootID)
         let items = store.isDirectory(id) ? "\(ByteFormat.grouped(UInt64(store.itemCount[Int(id)]))) items" : "file"
+        let title = TileFold.isRemainder(id) ? displayName(of: id) : store.name(of: id)
         return HoverCardCopy(
-            title: displayName(of: id),
+            title: title.isEmpty ? displayName(of: id) : title,
             path: TileFold.isRemainder(id) ? "Items too small to draw on their own" : path(of: id),
             size: ByteFormat.bytes(bytes),
             meta: "\(ByteFormat.percent(bytes, of: capacity)) of disk · \(ByteFormat.percent(bytes, of: used)) of used · \(items)"
@@ -566,6 +567,7 @@ final class AppModel: ObservableObject {
             var finished = result
             VolumeMode.addUnscannedGap(store: &finished, volume: volume)
             CloneProbe.apply(store: &finished, rootPath: scanRoot)
+            SimulatorDeviceNames.apply(store: &finished, rootPath: scanRoot)
             let finalStats = engine.statistics()
             DispatchQueue.main.async {
                 guard let self else { return }

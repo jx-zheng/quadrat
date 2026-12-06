@@ -194,6 +194,7 @@ enum SnapshotRunner {
         if session.scanRoot == "/" || session.scanRoot == "/System/Volumes/Data" {
             CloneProbe.apply(store: &store, rootPath: session.scanRoot)
         }
+        SimulatorDeviceNames.apply(store: &store, rootPath: session.scanRoot)
         let model = AppModel()
         model.store = store
         model.stats = engine.statistics()

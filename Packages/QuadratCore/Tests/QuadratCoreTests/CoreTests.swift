@@ -1346,6 +1346,115 @@ final class MemoryTests: XCTestCase {
     }
 }
 
+final class SimulatorDeviceNameTests: XCTestCase {
+    func testPlistNameIsUsedOnlyForCoreSimulatorDevices() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("quadrat-devices-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let namedUUID = "A1B2C3D4-1111-4222-8333-000000000001"
+        let missingUUID = "A1B2C3D4-1111-4222-8333-000000000002"
+        let brokenUUID = "A1B2C3D4-1111-4222-8333-000000000003"
+        let otherUUID = "A1B2C3D4-1111-4222-8333-000000000004"
+        let namedDir = root.appendingPathComponent("CoreSimulator/Devices/\(namedUUID)")
+        let missingDir = root.appendingPathComponent("CoreSimulator/Devices/\(missingUUID)")
+        let brokenDir = root.appendingPathComponent("CoreSimulator/Devices/\(brokenUUID)")
+        let otherDir = root.appendingPathComponent("Other/Devices/\(otherUUID)")
+        let stray = root.appendingPathComponent("CoreSimulator/deadbeefdeadbeef")
+        for dir in [namedDir, missingDir, brokenDir, otherDir, stray] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        let plist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict><key>name</key><string>iPhone 16 Pro</string></dict></plist>
+        """
+        try Data(plist.utf8).write(to: namedDir.appendingPathComponent("device.plist"))
+        try Data("not a plist".utf8).write(to: brokenDir.appendingPathComponent("device.plist"))
+        let elsewhere = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict><key>name</key><string>Not a Simulator</string></dict></plist>
+        """
+        try Data(elsewhere.utf8).write(to: otherDir.appendingPathComponent("device.plist"))
+        // A device under 1 MiB is collapsed out of the store. The named one has to stay.
+        try Data(count: (1 << 20) + 8192).write(to: namedDir.appendingPathComponent("disk.img"))
+        for dir in [missingDir, brokenDir, otherDir, stray] {
+            try Data(count: 512).write(to: dir.appendingPathComponent("blob"))
+        }
+        for index in 0..<8 {
+            let uuid = String(format: "B1B2C3D4-1111-4222-8333-%012x", index)
+            let dir = root.appendingPathComponent("CoreSimulator/Devices/\(uuid)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data(count: 512).write(to: dir.appendingPathComponent("blob"))
+        }
+
+        XCTAssertNil(SimulatorDeviceNames.readName(from: Data("not a plist".utf8)))
+        XCTAssertEqual(SimulatorDeviceNames.readName(from: Data(plist.utf8)), "iPhone 16 Pro")
+
+        let engine = ScanEngine(workerCount: 1)
+        var store = engine.scan(
+            rootPath: root.path,
+            displayName: "fixture",
+            lister: POSIXListing(),
+            rootDevice: PathDevice.device(of: root.path)
+        )
+        SimulatorDeviceNames.apply(store: &store, rootPath: root.path)
+
+        func find(_ name: String) -> UInt32? {
+            var found: UInt32?
+            func walk(_ id: UInt32) {
+                if found == nil, store.name(of: id) == name { found = id }
+                store.forEachChild(id) { walk($0) }
+            }
+            walk(store.rootID)
+            return found
+        }
+        let named = try XCTUnwrap(find("iPhone 16 Pro"))
+        XCTAssertFalse(store.flags(named).contains(.opaqueName))
+        XCTAssertNil(find(namedUUID))
+        XCTAssertNil(find("Not a Simulator"))
+        for uuid in [missingUUID, brokenUUID, "deadbeefdeadbeef"] {
+            let node = try XCTUnwrap(find(uuid))
+            XCTAssertTrue(store.flags(node).contains(.opaqueName), uuid)
+            XCTAssertEqual(store.name(of: node), uuid)
+        }
+
+        var devices: UInt32 = 0
+        func walkDevices(_ id: UInt32) {
+            let parent = store.parent[Int(id)]
+            if store.name(of: id) == "Devices", parent != 0, store.name(of: parent) == "CoreSimulator" {
+                devices = id
+            }
+            store.forEachChild(id) { walkDevices($0) }
+        }
+        walkDevices(store.rootID)
+        let layout = TreemapLayout.build(
+            store: store, rootID: devices, width: 800, height: 600,
+            options: .browsing(metric: .allocated, zoomed: false)
+        )
+        let labels = layout.nodes.filter { $0.width > 1 && $0.showsLabel }.map(\.label)
+        XCTAssertTrue(labels.contains { $0.contains("iPhone 16 Pro") }, "labels \(labels)")
+        XCTAssertFalse(labels.contains { $0.contains(missingUUID) }, "labels \(labels)")
+        XCTAssertFalse(labels.contains { $0.contains(brokenUUID) }, "labels \(labels)")
+    }
+
+    func testWatchAndTVHeadersKeepTheProductToken() {
+        for name in [
+            "com_apple_MobileAsset_watchOSSimulatorRuntime",
+            "com_apple_MobileAsset_appleTVOSSimulatorRuntime",
+        ] {
+            let drawn = LabelFit.render(
+                name: name, sizeText: "15.0 GB", tileWidth: 280, tileHeight: 80, header: 0
+            )
+            let shown = drawn?.nameLines.joined() ?? ""
+            XCTAssertNotEqual(shown, "com-apple", name)
+            XCTAssertTrue(
+                shown.lowercased().contains("watchos") || shown.lowercased().contains("tvos"),
+                "\(name) -> \(shown)"
+            )
+        }
+    }
+}
+
 final class KindTests: XCTestCase {
     func testClassifierPrefersSpecificNamesOverParent() {
         XCTAssertEqual(KindClassifier.classify(name: "node_modules", parent: .developer, isDirectory: true), .nodeModules)

@@ -36,7 +36,17 @@ def main() -> None:
         f"eventDelivery {report.get('eventDelivery')} monitorHits {report.get('monitorHits')} "
         f"pixels {report.get('pixelHits')}/{report.get('pixelChecks')}"
     )
-    print(f"zoom p50 {report.get('zoomP50Ms', 0):.3f} ms p99 {report['zoomP99Ms']:.3f} ms n={report['zoomSamples']} spikes {report.get('zoomSpikes', [])}")
+    first = report.get("zoomFirstTryMs") or []
+    if first:
+        ordered = sorted(first)
+        over = [round(v, 3) for v in ordered if v > 8]
+        print(
+            f"zoom first-try n={len(ordered)} min {ordered[0]:.3f} "
+            f"p50 {report.get('zoomP50Ms', 0):.3f} p99 {report['zoomP99Ms']:.3f} "
+            f"max {report.get('zoomMaxMs', ordered[-1]):.3f} over8 {over}"
+        )
+    else:
+        print(f"zoom p50 {report.get('zoomP50Ms', 0):.3f} ms p99 {report['zoomP99Ms']:.3f} ms n={report['zoomSamples']} spikes {report.get('zoomSpikes', [])}")
     print(f"layout {report['layoutMs']:.3f} ms")
     print(
         f"footprint {report['peakRSSBytes']} resident {report['peakResidentBytes']} "
@@ -54,10 +64,9 @@ def main() -> None:
         )
     if report.get("eventDelivery") == "cg":
         assert source != "synthetic", "posted events reached the process but the report used sendEvent"
-    if source == "cg":
-        checks = int(report.get("pixelChecks") or 0)
-        hits = int(report.get("pixelHits") or 0)
-        assert checks >= 1 and hits == checks, f"highlight pixels {hits}/{checks}"
+    checks = int(report.get("pixelChecks") or 0)
+    hits = int(report.get("pixelHits") or 0)
+    assert checks >= 4 and hits == checks, f"highlight pixels {hits}/{checks}"
     assert present.get("samples", 0) >= 40, "present samples"
     hz = float(present.get("displayHz") or 0)
     if hz < 20 or hz > 240:

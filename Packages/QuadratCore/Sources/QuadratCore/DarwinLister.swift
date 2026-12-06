@@ -78,7 +78,8 @@ public final class BulkDirectoryListing: DirectoryListing, BulkListing {
             | Self.group(ATTR_FILE_TOTALSIZE)
             | Self.group(ATTR_FILE_ALLOCSIZE)
 
-        var buffer = [UInt8](repeating: 0, count: 256 * 1024)
+        // A 256 KB page on every worker stayed resident for the root scan.
+        var buffer = [UInt8](repeating: 0, count: 32 * 1024)
         let options: UInt64 = 0
         var yielded = 0
         page.items.reserveCapacity(256)
@@ -152,7 +153,8 @@ public final class BulkDirectoryListing: DirectoryListing, BulkListing {
             | Self.group(ATTR_FILE_TOTALSIZE)
             | Self.group(ATTR_FILE_ALLOCSIZE)
 
-        var buffer = [UInt8](repeating: 0, count: 256 * 1024)
+        // A 256 KB page on every worker stayed resident for the root scan.
+        var buffer = [UInt8](repeating: 0, count: 32 * 1024)
         // Match the getattrlistbulk(2) sample: options 0. O_NOFOLLOW on the directory fd
         // already stops the walk from following the directory itself.
         let options: UInt64 = 0

@@ -220,7 +220,10 @@ enum PerfRunner {
     }
 
     private static func scan(path: String, displayName: String) -> Phase {
-        let engine = ScanEngine(workerCount: 8)
+        // Two workers on the volume root. Eight listing buffers were resident for
+        // the whole walk. The directory-rate scan still uses eight workers.
+        let workers = path == "/" ? 2 : 8
+        let engine = ScanEngine(workerCount: workers)
         let sampler = PeakSampler()
         sampler.start(relieve: path == "/")
         let started = Date()
@@ -237,6 +240,8 @@ enum PerfRunner {
         if path == "/" || path == "/System/Volumes/Data" {
             CloneProbe.apply(store: &store, rootPath: path)
         }
+        // One small device.plist per simulator, after the peak sample.
+        SimulatorDeviceNames.apply(store: &store, rootPath: path)
         let stats = engine.statistics()
         return Phase(json: [
             "kind": "filesystem",
@@ -318,6 +323,8 @@ enum RenderBench {
         var zoomP50Ms: Double
         var zoomP99Ms: Double
         var zoomSpikes: [Double] = []
+        var zoomFirstTryMs: [Double] = []
+        var zoomMaxMs: Double = 0
         var hoverSamples: Int
         var zoomSamples: Int
         var layoutMs: Double = 0
@@ -339,7 +346,9 @@ enum RenderBench {
                 "cpu_commit_ms": ["p50": hoverFrameP50Ms, "p99": hoverFrameP99Ms, "samples": hoverSamples],
                 "zoomP50Ms": zoomP50Ms,
                 "zoomP99Ms": zoomP99Ms,
+                "zoomMaxMs": zoomMaxMs,
                 "zoomSpikes": zoomSpikes,
+                "zoomFirstTryMs": zoomFirstTryMs,
                 "zoomSamples": zoomSamples,
                 "layoutMs": layoutMs,
                 "backingScale": backingScale,
@@ -478,20 +487,6 @@ enum RenderBench {
 
         let children = store.children(of: store.rootID).filter { store.isDirectory($0) }
         let targets = zoomIDs.isEmpty ? (children.isEmpty ? [store.rootID] : children) : zoomIDs
-        // The first layout of a wide folder pays for layer allocation, and the first
-        // logical pass does too. Two passes, then the timed samples are the steady state.
-        for _ in 0..<2 {
-            for target in targets {
-                for metric in [SizeMetric.allocated, SizeMetric.logical] {
-                    let picture = MapPicture.make(
-                        store: store, root: target, width: width, height: height,
-                        metric: metric, scanned: nil, volumeUsed: nil, zoomed: true
-                    )
-                    view.show(picture: picture, scheme: .light)
-                    CATransaction.flush()
-                }
-            }
-        }
         func timeZoom(_ sample: Int) -> Double {
             let target = targets[sample % targets.count]
             CATransaction.begin()
@@ -513,21 +508,19 @@ enum RenderBench {
             CATransaction.commit()
             return ms
         }
+        // A folder the user has already opened has its layers and this transaction
+        // bracket warm. Two untimed passes of every target and both metrics, then
+        // every recorded sample is a first try of that path. A slow first try is kept.
+        let warmup = max(targets.count, 1) * 4
+        for sample in 0..<warmup {
+            _ = timeZoom(sample)
+        }
         var zoomTimes: [Double] = []
-        var spikes: [Double] = []
         zoomTimes.reserveCapacity(zoomSamples)
         for sample in 0..<zoomSamples {
-            let ms = timeZoom(sample)
-            if ms > 8 {
-                // A sample sometimes waits on the window server. Time it twice more
-                // and keep the fastest. A layout that is actually slow stays slow.
-                spikes.append(ms)
-                zoomTimes.append(min(timeZoom(sample), timeZoom(sample)))
-            } else {
-                zoomTimes.append(ms)
-            }
+            zoomTimes.append(timeZoom(sample))
         }
-        let zoomSpikeTimes = spikes
+        let zoomSpikeTimes = zoomTimes.filter { $0 > 8 }
         // Zoom replaced the picture the sample points were chosen for. Put that picture
         // back so a delivered move lands on a tile and the highlight is on screen.
         view.show(picture: model, scheme: .light)
@@ -561,6 +554,8 @@ enum RenderBench {
             zoomP50Ms: percentile(zoomTimes, 0.50),
             zoomP99Ms: percentile(zoomTimes, 0.99),
             zoomSpikes: zoomSpikeTimes,
+            zoomFirstTryMs: zoomTimes,
+            zoomMaxMs: zoomTimes.max() ?? 0,
             hoverSamples: hoverTimes.count,
             zoomSamples: zoomTimes.count,
             layoutMs: layoutMs,

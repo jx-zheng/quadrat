@@ -13,7 +13,9 @@ final class HardLinkSet {
     private let limit: Int
     private let lock = NSLock()
 
-    init(capacity: Int = 1 << 18) {
+    /// About 98k distinct links. A root scan recorded ~56k, and the previous
+    /// `1 << 18` table was an extra resident megabyte for the whole walk.
+    init(capacity: Int = 1 << 17) {
         let count = max(16, capacity)
         slots = Array(repeating: 0, count: count)
         limit = count * 3 / 4

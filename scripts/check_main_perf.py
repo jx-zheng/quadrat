@@ -56,6 +56,15 @@ def main() -> None:
         f"pixels {frames.get('pixelHits')}/{frames.get('pixelChecks')} "
         f"scale {frames['backingScale']} draws {frames['hoverDrawCount']}"
     )
+    first = frames.get("zoomFirstTryMs") or []
+    if first:
+        ordered = sorted(first)
+        over = [round(v, 3) for v in ordered if v > 8]
+        print(
+            f"zoom first-try n={len(ordered)} min {ordered[0]:.3f} "
+            f"p50 {frames.get('zoomP50Ms', 0):.3f} p99 {frames['zoomP99Ms']:.3f} "
+            f"max {frames.get('zoomMaxMs', ordered[-1]):.3f} over8 {over}"
+        )
     assert peak < 100 * 1024 * 1024, "root footprint is over 100 MB"
     assert resident < 170 * 1024 * 1024, "root resident size regressed"
     assert rate >= 250000, "directory scan is slower than 250k items/s"
@@ -72,10 +81,9 @@ def main() -> None:
         )
     if frames.get("eventDelivery") == "cg":
         assert source != "synthetic", "posted events reached the process but the report used sendEvent"
-    if source == "cg":
-        checks = int(frames.get("pixelChecks") or 0)
-        hits = int(frames.get("pixelHits") or 0)
-        assert checks >= 1 and hits == checks, f"highlight pixels {hits}/{checks}"
+    checks = int(frames.get("pixelChecks") or 0)
+    hits = int(frames.get("pixelHits") or 0)
+    assert checks >= 4 and hits == checks, f"highlight pixels {hits}/{checks}"
     assert present.get("samples", 0) >= 40, "present samples"
     frame = frame_ms(present)
     assert present["p50"] <= frame + 5, "e2e present p50"
