@@ -5,11 +5,20 @@ public enum OpaqueName {
     public static func isHashOrUUID(_ name: String) -> Bool {
         let base = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !base.isEmpty else { return false }
-        if looksLikeUUID(base) { return true }
-        if isHexToken(base) { return true }
+        if isOpaqueToken(base) { return true }
+        // `deadbeef….asset` is still a generated id. The extension is not the name.
+        if let dot = base.lastIndex(of: "."), dot > base.startIndex {
+            let stem = String(base[..<dot])
+            if stem.count >= 8, isOpaqueToken(stem) { return true }
+        }
+        return false
+    }
+
+    private static func isOpaqueToken(_ base: String) -> Bool {
+        if looksLikeUUID(base) || isHexToken(base) { return true }
         let stripped = stripVendorPrefix(base)
         if stripped != base {
-            if looksLikeUUID(stripped) || isHexToken(stripped) { return true }
+            return looksLikeUUID(stripped) || isHexToken(stripped)
         }
         return false
     }

@@ -740,24 +740,16 @@ public struct TreemapLayout: Equatable, Sendable {
         foldCount: inout Int,
         foldBytes: inout Double
     ) -> [Squarify.Item] {
-        var plain: [Squarify.Item] = []
-        var wrappers: [Squarify.Item] = []
+        var pool: [Squarify.Item] = []
         for item in named {
-            if Self.wrapperNames.contains(store.name(of: item.id).lowercased()) {
-                wrappers.append(item)
-            } else {
-                plain.append(item)
+            if !Self.wrapperNames.contains(store.name(of: item.id).lowercased()) {
+                pool.append(item)
+                continue
             }
-        }
-        var opened = Array(plain.prefix(keep))
-        let room = keep - opened.count
-        guard room > 0 else { return opened }
-        var surfaced: [Squarify.Item] = []
-        for item in wrappers {
             var batch: [Squarify.Item] = []
-            collectSurface(store: store, id: item.id, weight: item.weight, hops: 3, into: &batch, limit: max(room, 1))
+            collectSurface(store: store, id: item.id, weight: item.weight, hops: 3, into: &batch, limit: keep)
             if batch.count <= 1 {
-                surfaced.append(item)
+                pool.append(item)
                 continue
             }
             let kept = batch.reduce(0.0) { $0 + $1.weight }
@@ -766,17 +758,14 @@ public struct TreemapLayout: Equatable, Sendable {
                 foldCount += 1
                 foldBytes += dropped
             }
-            surfaced.append(contentsOf: batch)
+            pool.append(contentsOf: batch)
         }
-        let ranked = surfaced.sorted { $0.weight > $1.weight }
-        for item in ranked.prefix(room) {
-            opened.append(item)
+        let ranked = pool.sorted { $0.weight > $1.weight }
+        if ranked.count > keep {
+            foldCount += ranked.count - keep
+            foldBytes += ranked.dropFirst(keep).reduce(0.0) { $0 + $1.weight }
         }
-        if ranked.count > room {
-            foldCount += ranked.count - room
-            foldBytes += ranked.dropFirst(room).reduce(0.0) { $0 + $1.weight }
-        }
-        return opened
+        return Array(ranked.prefix(keep))
     }
 
     private func collectSurface(
@@ -931,12 +920,19 @@ public struct TreemapLayout: Equatable, Sendable {
         if boxes.allSatisfy(fits) {
             return Covered(boxes: boxes, foldCount: foldCount, foldBytes: foldBytes, filesCount: filesCount, filesBytes: filesBytes)
         }
+        // A single child keeps its own name. "1 smaller items" is not a label.
+        if ranked.count == 1, foldCount == 0, filesCount == 0 {
+            return Covered(
+                boxes: [LayoutBox(id: ranked[0].id, x: x, y: y, width: width, height: height)],
+                foldCount: 0, foldBytes: 0, filesCount: 0, filesBytes: 0
+            )
+        }
         // Nothing readable at this cut. One labelled fold fills the rect so the
         // parent does not turn into an empty header.
         let folded = ranked.count + foldCount + filesCount
         let bytes = ranked.reduce(0.0) { $0 + $1.weight } + foldBytes + filesBytes
-        let name = "\(max(folded, 1)) smaller items"
-        if folded > 0, labelFits(name: name, bytes: UInt64(max(0, bytes.rounded())), width: width, height: height, header: 0) {
+        let name = "\(max(folded, 2)) smaller items"
+        if folded > 1, labelFits(name: name, bytes: UInt64(max(0, bytes.rounded())), width: width, height: height, header: 0) {
             return Covered(
                 boxes: [LayoutBox(id: TileFold.remainderID(parent: parent), x: x, y: y, width: width, height: height)],
                 foldCount: folded, foldBytes: bytes, filesCount: 0, filesBytes: 0

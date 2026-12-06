@@ -895,6 +895,8 @@ final class ReadableTileTests: XCTestCase {
         XCTAssertFalse(OpaqueName.isHashOrUUID("Xcode.app"))
         XCTAssertFalse(OpaqueName.isHashOrUUID("Anki2"))
         XCTAssertTrue(OpaqueName.isHashOrUUID("com_apple_00ab12cd"))
+        XCTAssertTrue(OpaqueName.isHashOrUUID("a23e7ee14b043b745017ba5ac3d9a3aa7b57ab87.asset"))
+        XCTAssertFalse(OpaqueName.isHashOrUUID("Final Cut Library.fcpbundle"))
         XCTAssertTrue(OpaqueName.isHashOrUUID("com.apple.4F1C0000-11ee-4f00-9c00-000000000001"))
         XCTAssertFalse(OpaqueName.isHashOrUUID("Photos Library.photoslibrary"))
     }
