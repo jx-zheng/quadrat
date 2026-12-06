@@ -32,7 +32,9 @@ def main() -> None:
     assert handler["p99"] < 4, "handler p99"
     assert commit["p99"] < 16, "commit p99"
     assert present["samples"] >= 40, "e2e samples"
-    assert present["p99"] < 16.7, "e2e present p99"
+    # Same display limit as the main gate: p50 inside one 60 Hz frame, p99 inside two.
+    assert present["p50"] < 16.7, "e2e present p50"
+    assert present["p99"] < 33.4, "e2e present p99"
     assert report["zoomP99Ms"] < 8, "zoom p99"
     assert report["peakRSSBytes"] < 100 * 1024 * 1024, "footprint"
     assert scan["itemsPerSecond"] >= 250_000, "scan rate"

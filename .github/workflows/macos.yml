@@ -181,7 +181,8 @@ jobs:
                   f"handler p99 {block['handler_ms']['p99']:.3f} "
                   f"commit p99 {block['commit_ms']['p99']:.3f} "
                   f"e2e p50 {present['p50']:.3f} p99 {present['p99']:.3f} "
-                  f"hz {present.get('displayHz', 0):.1f}"
+                  f"hz {present.get('displayHz', 0):.1f} "
+                  f"frame gap p99 {present.get('frameGapP99Ms', 0):.3f}"
               )
           if main:
               frames = main["frames"]

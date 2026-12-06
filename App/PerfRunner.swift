@@ -279,6 +279,7 @@ enum RenderBench {
         var e2eP99Ms: Double = 0
         var e2eSamples: Int = 0
         var displayHz: Double = 0
+        var frameGapP99Ms: Double = 0
         var zoomP50Ms: Double
         var zoomP99Ms: Double
         var hoverSamples: Int
@@ -295,7 +296,8 @@ enum RenderBench {
                     "p50": e2eP50Ms,
                     "p99": e2eP99Ms,
                     "samples": e2eSamples,
-                    "displayHz": displayHz
+                    "displayHz": displayHz,
+                    "frameGapP99Ms": frameGapP99Ms
                 ],
                 "zoomP50Ms": zoomP50Ms,
                 "zoomP99Ms": zoomP99Ms,
@@ -303,7 +305,7 @@ enum RenderBench {
                 "layoutMs": layoutMs,
                 "backingScale": backingScale,
                 "hoverDrawCount": hoverDrawCount,
-                "method": "handler_ms is mouseMoved; commit_ms adds displayIfNeeded; e2e_present_ms is CGEvent creation to the next CVDisplayLink host time"
+                "method": "handler_ms is mouseMoved; commit_ms adds displayIfNeeded; e2e_present_ms is CGEvent creation to the next CADisplayLink presentation timestamp"
             ]
         }
     }
@@ -438,7 +440,7 @@ enum RenderBench {
             CATransaction.flush()
             zoomTimes.append((CACurrentMediaTime() - started) * 1000)
         }
-        let presented = hoverSamples >= 200 ? measurePresented(view: view, window: window, points: points, samples: 80) : Presented(times: [], hertz: 0)
+        let presented = hoverSamples >= 200 ? measurePresented(view: view, window: window, points: points, samples: 80) : Presented(times: [], hertz: 0, frameGapP99Ms: 0)
         window.orderOut(nil)
         return Result(
             hoverP50Ms: percentile(hoverTimes, 0.50),
@@ -449,6 +451,7 @@ enum RenderBench {
             e2eP99Ms: percentile(presented.times, 0.99),
             e2eSamples: presented.times.count,
             displayHz: presented.hertz,
+            frameGapP99Ms: presented.frameGapP99Ms,
             zoomP50Ms: percentile(zoomTimes, 0.50),
             zoomP99Ms: percentile(zoomTimes, 0.99),
             hoverSamples: hoverTimes.count,
@@ -462,6 +465,7 @@ enum RenderBench {
     private struct Presented {
         var times: [Double]
         var hertz: Double
+        var frameGapP99Ms: Double
     }
 
     /// Window on screen. Each sample posts a real mouse-move and waits for the next display link.
@@ -477,7 +481,7 @@ enum RenderBench {
         }
         guard clock.lastTimestamp > 0 else {
             clock.stop()
-            return Presented(times: [], hertz: 0)
+            return Presented(times: [], hertz: 0, frameGapP99Ms: 0)
         }
         var times: [Double] = []
         times.reserveCapacity(samples)
@@ -525,8 +529,9 @@ enum RenderBench {
             }
         }
         let hertz = clock.hertz
+        let frameGapP99Ms = clock.frameGapP99Ms
         clock.stop()
-        return Presented(times: times, hertz: hertz)
+        return Presented(times: times, hertz: hertz, frameGapP99Ms: frameGapP99Ms)
     }
 
     private static func percentile(_ values: [Double], _ p: Double) -> Double {
@@ -555,9 +560,16 @@ private final class FrameLink: NSObject {
 
     var hertz: Double {
         guard intervals.count >= 4 else { return 0 }
-        let sorted = intervals.sorted()
-        let mid = sorted[sorted.count / 2]
+        let mid = intervals.sorted()[intervals.count / 2]
         return mid > 0 ? 1 / mid : 0
+    }
+
+    /// Slowest gap between presentation timestamps. The virtual display does not hold 16.7 ms.
+    var frameGapP99Ms: Double {
+        guard intervals.count >= 4 else { return 0 }
+        let sorted = intervals.sorted()
+        let rank = Int((Double(sorted.count - 1) * 0.99).rounded(.up))
+        return sorted[min(sorted.count - 1, max(0, rank))] * 1000
     }
 
     @objc private func step(_ link: CADisplayLink) {
