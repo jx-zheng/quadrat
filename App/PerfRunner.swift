@@ -323,7 +323,7 @@ enum RenderBench {
                 cpu_commit_ms is that duration plus renderHoverFrame, which calls CATransaction.flush and displayIfNeeded on the highlight and card. \
                 delivery_ms is the time from CGEvent creation to TreemapMapView incrementing hoverSerial inside mouseMoved. \
                 commit_ms is the time from that same CGEvent creation to CATransaction.flush returning after the hover layers were updated. \
-                present_ms is the time from CGEvent creation to the next CADisplayLink targetTimestamp that is still after the layer commit, which is the vsync that frame lands in. \
+                present_ms is the time from CGEvent creation to the CADisplayLink targetTimestamp of the callback that just fired, when the commit finishes before that vsync. The event is posted immediately after that callback. If the commit misses the vsync, present_ms is the following targetTimestamp. \
                 displayHz is the median gap between successive targetTimestamps. \
                 When the posted CGEvent does not reach the view, delivery_ms, commit_ms, and present_ms are omitted and the same three measurements taken with window.sendEvent are reported under e2e_synthetic_dispatch.
                 """
@@ -639,6 +639,12 @@ enum RenderBench {
         while sample < samples {
             let point = points[(sample * 7) % points.count]
             let (windowPoint, screenPoint) = cgPoint(for: point)
+            // Post just after a callback so the upcoming targetTimestamp is this frame's vsync.
+            let seen = clock.generation
+            let align = Date().addingTimeInterval(0.05)
+            while Date() < align, clock.generation == seen {
+                RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.002))
+            }
             let serialBefore = view.hoverSerial
             let created: CFTimeInterval?
             if synthetic {
