@@ -463,6 +463,8 @@ enum RenderBench {
         zoomTimes.reserveCapacity(zoomSamples)
         for sample in 0..<zoomSamples {
             let target = targets[sample % targets.count]
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             let started = CACurrentMediaTime()
             let picture = MapPicture.make(
                 store: store,
@@ -476,7 +478,13 @@ enum RenderBench {
             )
             view.show(picture: picture, scheme: .light)
             CATransaction.flush()
-            zoomTimes.append((CACurrentMediaTime() - started) * 1000)
+            let ms = (CACurrentMediaTime() - started) * 1000
+            CATransaction.commit()
+            zoomTimes.append(ms)
+            if ms > 5 {
+                let line = "zoom slow \(String(format: "%.3f", ms)) ms sample \(sample) target \(target)\n"
+                FileHandle.standardError.write(Data(line.utf8))
+            }
         }
         let presented = hoverSamples >= 200 ? measurePresented(view: view, window: window, points: points, samples: 80) : Presented()
         window.orderOut(nil)
