@@ -258,6 +258,11 @@ public struct TreemapLayout: Equatable, Sendable {
                 guard store.isDirectory(node.id) else { continue }
                 let hasChild = Int(node.id) < store.firstChild.count && store.firstChild[Int(node.id)] != 0
                 guard hasChild else { continue }
+                // A directory of thousands of hash entries is already one fold. Opening it
+                // walks every child again and blows the wide-zoom budget. Devices (about 100)
+                // and a runtime folder (a handful of files) still open.
+                let items = Int(node.id) < store.itemCount.count ? Int(store.itemCount[Int(node.id)]) : 0
+                if items > 2_000 { continue }
                 var visible: [Int] = []
                 if node.childCount > 0 {
                     let start = node.childStart
