@@ -906,6 +906,15 @@ public struct TreemapLayout: Equatable, Sendable {
                 count = max(0, count - 1)
             }
         }
+        // Later passes only name the largest leftover items. The byte totals stay
+        // on the fold, so a wide directory does not sort thousands of siblings.
+        func keepLargest(_ items: inout [Squarify.Item], limit: Int) {
+            guard items.count > limit else { return }
+            items.sort { $0.weight > $1.weight }
+            items.removeSubrange(limit...)
+        }
+        keepLargest(&foldedDirs, limit: 64)
+        keepLargest(&foldedFiles, limit: 64)
         pull(&foldedDirs, bytes: &dirTailBytes, count: &dirTailCount)
         pull(&foldedFiles, bytes: &fileTailBytes, count: &fileTailCount)
         return Packed(
@@ -1101,6 +1110,20 @@ public struct TreemapLayout: Equatable, Sendable {
             }
             return Squarify.layout(items: batch, x: x, y: y, width: width, height: height, gap: options.gap)
         }
+        var chainCache: [UInt32: ChainCollapse.Chain] = [:]
+        var leafCache: [UInt32: String] = [:]
+        func cachedChain(_ id: UInt32) -> ChainCollapse.Chain {
+            if let hit = chainCache[id] { return hit }
+            let resolved = ChainCollapse.resolve(store: store, start: id, metric: options.metric)
+            chainCache[id] = resolved
+            return resolved
+        }
+        func leafLabel(_ chain: ChainCollapse.Chain) -> String {
+            if let hit = leafCache[chain.leaf] { return hit }
+            let label = Self.readableLeaf(store: store, leaf: chain.leaf, chain: chain, metric: options.metric)
+            leafCache[chain.leaf] = label
+            return label
+        }
         func fits(_ box: LayoutBox) -> Bool {
             if TileFold.isRemainder(box.id) {
                 let name = "\(max(foldCount, 1)) smaller items"
@@ -1110,10 +1133,10 @@ public struct TreemapLayout: Equatable, Sendable {
                 let name = "\(max(filesCount, 1)) files"
                 return labelFits(name: name, bytes: UInt64(max(0, filesBytes.rounded())), width: box.width, height: box.height, header: 0)
             }
-            let chain = ChainCollapse.resolve(store: store, start: box.id, metric: options.metric)
+            let chain = cachedChain(box.id)
             let bytes = store.bytes(chain.leaf, options.metric)
             let tooSmall = box.width + 0.5 < options.minTileWidth || box.height + 0.5 < options.minTileHeight
-            let readable = Self.readableLeaf(store: store, leaf: chain.leaf, chain: chain, metric: options.metric)
+            let readable = leafLabel(chain)
             let titleFits = !chain.title.isEmpty && labelFits(
                 name: chain.title, bytes: bytes, width: box.width, height: box.height, header: 0
             )
@@ -1271,8 +1294,8 @@ public struct TreemapLayout: Equatable, Sendable {
                 let countNow = files ? filesCount : foldCount
                 if countNow == 2, shelved.count >= 2 {
                     let last = shelved[1]
-                    let lastChain = ChainCollapse.resolve(store: store, start: last.id, metric: options.metric)
-                    let lastName = Self.readableLeaf(store: store, leaf: lastChain.leaf, chain: lastChain, metric: options.metric)
+                    let lastChain = cachedChain(last.id)
+                    let lastName = leafLabel(lastChain)
                     let lastBytes = store.bytes(lastChain.leaf, options.metric)
                     let pair = pairBoxes(box, first: next.id, second: last.id)
                     let saved = (filesCount, filesBytes, foldCount, foldBytes, boxes)
@@ -1293,8 +1316,8 @@ public struct TreemapLayout: Equatable, Sendable {
                     }
                     (filesCount, filesBytes, foldCount, foldBytes, boxes) = saved
                 }
-                let chain = ChainCollapse.resolve(store: store, start: next.id, metric: options.metric)
-                let readable = Self.readableLeaf(store: store, leaf: chain.leaf, chain: chain, metric: options.metric)
+                let chain = cachedChain(next.id)
+                let readable = leafLabel(chain)
                 let bytes = store.bytes(chain.leaf, options.metric)
                 let share = next.weight / max(tail, 1)
                 let vertical = box.height >= box.width
@@ -1319,8 +1342,8 @@ public struct TreemapLayout: Equatable, Sendable {
                 let leftCount = (files ? filesCount : foldCount) - 1
                 // One leftover item would be labelled "1 smaller". Name it as well when it fits.
                 if leftCount == 1, let last = shelved.dropFirst().first {
-                    let lastChain = ChainCollapse.resolve(store: store, start: last.id, metric: options.metric)
-                    let lastName = Self.readableLeaf(store: store, leaf: lastChain.leaf, chain: lastChain, metric: options.metric)
+                    let lastChain = cachedChain(last.id)
+                    let lastName = leafLabel(lastChain)
                     let lastBytes = store.bytes(lastChain.leaf, options.metric)
                     let pair = pairBoxes(box, first: next.id, second: last.id)
                     let saved = (filesCount, filesBytes, foldCount, foldBytes, boxes)
@@ -1474,13 +1497,13 @@ public struct TreemapLayout: Equatable, Sendable {
             let rowHeight = max(options.minTileHeight, 56)
             func chosenName(_ id: UInt32, fallback: String, bytes: UInt64) -> String {
                 if TileFold.isRemainder(id) || TileFold.isFiles(id) { return fallback }
-                let chain = ChainCollapse.resolve(store: store, start: id, metric: options.metric)
-                let readable = Self.readableLeaf(store: store, leaf: chain.leaf, chain: chain, metric: options.metric)
+                let chain = cachedChain(id)
+                let readable = leafLabel(chain)
                 return readable.isEmpty ? fallback : readable
             }
             var cells: [Cell] = named.map { item in
                 let bytes = UInt64(max(0, item.weight.rounded()))
-                let chain = ChainCollapse.resolve(store: store, start: item.id, metric: options.metric)
+                let chain = cachedChain(item.id)
                 let title = chosenName(item.id, fallback: store.name(of: chain.leaf), bytes: bytes)
                 return Cell(id: item.id, minWidth: Self.minimumNameWidth(title, bytes: bytes, height: rowHeight), weight: item.weight)
             }
