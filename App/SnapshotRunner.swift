@@ -234,7 +234,9 @@ enum SnapshotRunner {
     /// The check reads the tiles that were painted, so a named header over an empty body fails.
     private static func requireNoLargeSlabs(_ model: AppModel, context: String) {
         let tiles = model.picture.tiles.filter { $0.width > 1 && $0.height > 1 }
-        let minimumArea = 8_000.0
+        // Large enough to be one of the runtime or simulator slabs. Smaller named
+        // chains, such as AssetData / Restore inside an opened image, stay as they are.
+        let minimumArea = 40_000.0
         var found = 0
         for tile in tiles {
             let area = tile.width * tile.height

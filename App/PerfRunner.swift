@@ -533,7 +533,7 @@ enum RenderBench {
         view.show(picture: model, scheme: .light)
         CATransaction.flush()
         let centers = model.tiles
-            .filter { $0.showsLabel && $0.width > 12 && $0.height > 12 }
+            .filter { $0.width > 12 && $0.height > 12 }
             .map { CGPoint(x: $0.x + $0.width / 2, y: $0.y + $0.height / 2) }
         let hoverPoints = centers.isEmpty ? points : centers
         let presented = hoverSamples >= 200 ? measurePresented(view: view, window: window, points: hoverPoints, samples: 80) : Presented()
