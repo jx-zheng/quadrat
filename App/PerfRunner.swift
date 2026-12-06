@@ -1,6 +1,5 @@
 import AppKit
 import CoreGraphics
-import CoreVideo
 import Darwin
 import Foundation
 import QuadratCore
@@ -470,11 +469,15 @@ enum RenderBench {
         window.setFrame(NSRect(x: 80, y: 80, width: view.bounds.width, height: view.bounds.height), display: true)
         window.orderFrontRegardless()
         window.makeKeyAndOrderFront(nil)
-        let clock = DisplayClock()
-        guard clock.start() else { return Presented(times: [], hertz: 0) }
+        let clock = FrameLink()
+        clock.start(window: window)
         let warmup = Date().addingTimeInterval(0.4)
-        while Date() < warmup && clock.latest() == 0 {
+        while Date() < warmup && clock.lastTimestamp == 0 {
             RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+        guard clock.lastTimestamp > 0 else {
+            clock.stop()
+            return Presented(times: [], hertz: 0)
         }
         var times: [Double] = []
         times.reserveCapacity(samples)
@@ -492,8 +495,7 @@ enum RenderBench {
                 mouseButton: .left
             ) else { continue }
             let created = CACurrentMediaTime()
-            event.timestamp = created
-            let before = clock.latest()
+            let before = clock.lastTimestamp
             event.post(tap: .cghidEventTap)
             if let delivered = NSEvent.mouseEvent(
                 with: .mouseMoved,
@@ -512,9 +514,9 @@ enum RenderBench {
             let deadline = Date().addingTimeInterval(0.08)
             while Date() < deadline {
                 RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.002))
-                let host = clock.latest()
-                if host != 0, host != before {
-                    presented = DisplayClock.seconds(host)
+                let stamp = clock.lastTimestamp
+                if stamp > before {
+                    presented = stamp
                     break
                 }
             }
@@ -535,62 +537,35 @@ enum RenderBench {
     }
 }
 
-private final class DisplayClock {
-    private var link: CVDisplayLink?
-    private let lock = NSLock()
-    private var lastHost: UInt64 = 0
-    private var previous: UInt64 = 0
+private final class FrameLink: NSObject {
+    private var link: CADisplayLink?
+    private(set) var lastTimestamp: CFTimeInterval = 0
     private var intervals: [Double] = []
 
-    func start() -> Bool {
-        var created: CVDisplayLink?
-        guard CVDisplayLinkCreateWithActiveCGDisplays(&created) == kCVReturnSuccess, let created else { return false }
-        link = created
-        let context = Unmanaged.passUnretained(self).toOpaque()
-        CVDisplayLinkSetOutputCallback(created, { _, _, outTime, _, _, user in
-            guard let user else { return kCVReturnSuccess }
-            let clock = Unmanaged<DisplayClock>.fromOpaque(user).takeUnretainedValue()
-            clock.record(outTime.pointee.hostTime)
-            return kCVReturnSuccess
-        }, context)
-        return CVDisplayLinkStart(created) == kCVReturnSuccess
+    func start(window: NSWindow) {
+        let link = window.displayLink(target: self, selector: #selector(step(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
     }
 
     func stop() {
-        if let link { CVDisplayLinkStop(link) }
-    }
-
-    func latest() -> UInt64 {
-        lock.lock()
-        defer { lock.unlock() }
-        return lastHost
+        link?.invalidate()
+        link = nil
     }
 
     var hertz: Double {
-        lock.lock()
-        defer { lock.unlock() }
         guard intervals.count >= 4 else { return 0 }
         let sorted = intervals.sorted()
         let mid = sorted[sorted.count / 2]
-        return mid > 0 ? (1 / mid) : 0
+        return mid > 0 ? 1 / mid : 0
     }
 
-    static func seconds(_ host: UInt64) -> CFTimeInterval {
-        var info = mach_timebase_info_data_t()
-        mach_timebase_info(&info)
-        let nanos = Double(host) * Double(info.numer) / Double(info.denom)
-        return nanos / 1_000_000_000
-    }
-
-    private func record(_ host: UInt64) {
-        lock.lock()
-        if previous != 0 {
-            let gap = Self.seconds(host) - Self.seconds(previous)
+    @objc private func step(_ link: CADisplayLink) {
+        if lastTimestamp > 0 {
+            let gap = link.timestamp - lastTimestamp
             if gap > 0.004, gap < 0.05 { intervals.append(gap) }
         }
-        previous = host
-        lastHost = host
-        lock.unlock()
+        lastTimestamp = link.timestamp
     }
 }
 
