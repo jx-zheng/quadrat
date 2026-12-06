@@ -321,8 +321,8 @@ enum RenderBench {
                 cpu_commit_ms is that duration plus renderHoverFrame, which calls CATransaction.flush and displayIfNeeded on the highlight and card. \
                 delivery_ms is the time from CGEvent creation to TreemapMapView incrementing hoverSerial inside mouseMoved. \
                 commit_ms is the time from that same CGEvent creation to CATransaction.flush returning after the hover layers were updated. \
-                present_ms is the time from CGEvent creation to the targetTimestamp of the first CADisplayLink callback that runs after that flush. \
-                displayHz is the median gap between those targetTimestamps. \
+                present_ms is the time from CGEvent creation to the next CADisplayLink targetTimestamp that is still after the layer commit, which is the vsync that frame lands in. \
+                displayHz is the median gap between successive targetTimestamps. \
                 When the posted CGEvent does not reach the view, delivery_ms, commit_ms, and present_ms are omitted and the same three measurements taken with window.sendEvent are reported under e2e_synthetic_dispatch.
                 """
             ]
@@ -573,7 +573,7 @@ enum RenderBench {
             let primaryHeight = (NSScreen.screens.first ?? NSScreen.main)?.frame.height ?? 0
             return (windowPoint, CGPoint(x: appKit.x, y: primaryHeight - appKit.y))
         }
-        func take(created: CFTimeInterval, serialBefore: UInt64, generationBefore: Int) -> Bool {
+        func take(created: CFTimeInterval, serialBefore: UInt64) -> Bool {
             var deliveredAt = 0.0
             var committedAt = 0.0
             let deadline = Date().addingTimeInterval(0.05)
@@ -586,10 +586,11 @@ enum RenderBench {
                 }
             }
             guard deliveredAt >= created, committedAt >= created else { return false }
-            // A callback that ran during the flush already has the target time of the
-            // frame that contains this commit. Waiting for a later callback skips that frame.
+            // targetTimestamp is the next vsync. If that vsync is still ahead of the
+            // commit, the commit is in that frame. The callback that scheduled it may
+            // already have run; the callback after the commit is the frame after.
             var presented = 0.0
-            if clock.generation > generationBefore, clock.lastTarget > committedAt {
+            if clock.lastTarget > committedAt {
                 presented = clock.lastTarget
             } else {
                 let seen = clock.generation
@@ -617,7 +618,6 @@ enum RenderBench {
             let point = points[(sample * 7) % points.count]
             let (windowPoint, screenPoint) = cgPoint(for: point)
             let serialBefore = view.hoverSerial
-            let generationBefore = clock.generation
             let created: CFTimeInterval?
             if synthetic {
                 created = sendSynthetic(view: view, window: window, windowPoint: windowPoint, number: sample)
@@ -625,7 +625,7 @@ enum RenderBench {
                 created = postHID(at: screenPoint)
             }
             guard let created else { sample += 1; continue }
-            if take(created: created, serialBefore: serialBefore, generationBefore: generationBefore) {
+            if take(created: created, serialBefore: serialBefore) {
                 sample += 1
                 misses = 0
                 continue
