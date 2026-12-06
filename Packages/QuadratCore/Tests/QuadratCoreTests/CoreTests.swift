@@ -1376,14 +1376,11 @@ final class SimulatorDeviceNameTests: XCTestCase {
         """
         try Data(elsewhere.utf8).write(to: otherDir.appendingPathComponent("device.plist"))
         // A device under 1 MiB is collapsed out of the store. The named one has to stay.
-        try Data(count: (1 << 20) + 8192).write(to: namedDir.appendingPathComponent("disk.img"))
+        var payload = Data(count: (1 << 20) + 8192)
+        payload[0] = 7
+        payload[payload.count - 1] = 7
+        try payload.write(to: namedDir.appendingPathComponent("disk.img"))
         for dir in [missingDir, brokenDir, otherDir, stray] {
-            try Data(count: 512).write(to: dir.appendingPathComponent("blob"))
-        }
-        for index in 0..<8 {
-            let uuid = String(format: "B1B2C3D4-1111-4222-8333-%012x", index)
-            let dir = root.appendingPathComponent("CoreSimulator/Devices/\(uuid)")
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             try Data(count: 512).write(to: dir.appendingPathComponent("blob"))
         }
 

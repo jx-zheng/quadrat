@@ -230,7 +230,7 @@ enum PerfRunner {
         var store = engine.scan(
             rootPath: path,
             displayName: displayName,
-            lister: BulkDirectoryListing(),
+            lister: BulkDirectoryListing(pageBytes: path == "/" ? 32 * 1024 : 256 * 1024),
             fallback: POSIXListing()
         )
         let seconds = Date().timeIntervalSince(started)
@@ -239,9 +239,10 @@ enum PerfRunner {
         // file, and counting it in the peak was the jump from ~36 MB to ~43 MB.
         if path == "/" || path == "/System/Volumes/Data" {
             CloneProbe.apply(store: &store, rootPath: path)
+            // One small device.plist per simulator, after the peak sample.
+            // Other scans do not walk the tree looking for device ids.
+            SimulatorDeviceNames.apply(store: &store, rootPath: path)
         }
-        // One small device.plist per simulator, after the peak sample.
-        SimulatorDeviceNames.apply(store: &store, rootPath: path)
         let stats = engine.statistics()
         return Phase(json: [
             "kind": "filesystem",
@@ -508,11 +509,22 @@ enum RenderBench {
             CATransaction.commit()
             return ms
         }
-        // A folder the user has already opened has its layers and this transaction
-        // bracket warm. Two untimed passes of every target and both metrics, then
-        // every recorded sample is a first try of that path. A slow first try is kept.
-        let warmup = max(targets.count, 1) * 4
-        for sample in 0..<warmup {
+        // A folder the user has already opened has its layers warm: two passes of
+        // every target and both metrics, then one pass through the same transaction
+        // the timed samples use. Every recorded sample is a first try. A slow one is kept.
+        for _ in 0..<2 {
+            for target in targets {
+                for metric in [SizeMetric.allocated, SizeMetric.logical] {
+                    let picture = MapPicture.make(
+                        store: store, root: target, width: width, height: height,
+                        metric: metric, scanned: nil, volumeUsed: nil, zoomed: true
+                    )
+                    view.show(picture: picture, scheme: .light)
+                    CATransaction.flush()
+                }
+            }
+        }
+        for sample in 0..<max(targets.count, 1) * 2 {
             _ = timeZoom(sample)
         }
         var zoomTimes: [Double] = []

@@ -51,7 +51,13 @@ struct BulkPage {
 /// Parallel-friendly `getattrlistbulk` lister. One open directory fd per call; the caller
 /// bounds how many calls run at once. Symlinks are not followed (`O_NOFOLLOW`, `FSOPT_NOFOLLOW`).
 public final class BulkDirectoryListing: DirectoryListing, BulkListing {
-    public init() {}
+    /// Listing page size. The volume-root scan uses 32 KB so eight workers do not
+    /// keep 2 MB of buffers resident. Other scans keep the 256 KB page.
+    public let pageBytes: Int
+
+    public init(pageBytes: Int = 256 * 1024) {
+        self.pageBytes = max(16 * 1024, pageBytes)
+    }
 
     func read(path: String, rootDevice: UInt64) -> BulkPage {
         var page = BulkPage()
@@ -78,8 +84,7 @@ public final class BulkDirectoryListing: DirectoryListing, BulkListing {
             | Self.group(ATTR_FILE_TOTALSIZE)
             | Self.group(ATTR_FILE_ALLOCSIZE)
 
-        // A 256 KB page on every worker stayed resident for the root scan.
-        var buffer = [UInt8](repeating: 0, count: 32 * 1024)
+        var buffer = [UInt8](repeating: 0, count: pageBytes)
         let options: UInt64 = 0
         var yielded = 0
         page.items.reserveCapacity(256)
@@ -153,8 +158,7 @@ public final class BulkDirectoryListing: DirectoryListing, BulkListing {
             | Self.group(ATTR_FILE_TOTALSIZE)
             | Self.group(ATTR_FILE_ALLOCSIZE)
 
-        // A 256 KB page on every worker stayed resident for the root scan.
-        var buffer = [UInt8](repeating: 0, count: 32 * 1024)
+        var buffer = [UInt8](repeating: 0, count: pageBytes)
         // Match the getattrlistbulk(2) sample: options 0. O_NOFOLLOW on the directory fd
         // already stops the walk from following the directory itself.
         let options: UInt64 = 0

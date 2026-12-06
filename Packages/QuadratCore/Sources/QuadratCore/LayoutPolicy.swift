@@ -257,10 +257,12 @@ public enum LabelFit {
     private static func readablePrefix(_ name: String) -> String? {
         let pieces = name.split(whereSeparator: { $0 == "-" || $0 == "_" }).map(String.init)
         guard pieces.count >= 2 else { return nil }
-        if let product = pieces.first(where: { piece in
-            let lower = piece.lowercased()
-            return lower.contains("watchos") || lower.contains("tvos")
-        }) {
+        // Hash names never contain this, so the extra scan stays off the zoom path.
+        if name.contains("OS") || name.contains("os"),
+           let product = pieces.first(where: { piece in
+               let lower = piece.lowercased()
+               return lower.contains("watchos") || lower.contains("tvos")
+           }) {
             return product
         }
         let kept = pieces.filter { piece in

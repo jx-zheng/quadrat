@@ -554,10 +554,11 @@ final class AppModel: ObservableObject {
             scanFraction = (0, volume.used)
         }
         Thread.detachNewThread { [weak self] in
+            let page = (scanRoot == "/" || scanRoot == "/System/Volumes/Data") ? 32 * 1024 : 256 * 1024
             let result = engine.scan(
                 rootPath: scanRoot,
                 displayName: volume.name,
-                lister: BulkDirectoryListing(),
+                lister: BulkDirectoryListing(pageBytes: page),
                 fallback: POSIXListing(),
                 skip: { path in
                     skips.contains { path == $0 || path.hasPrefix($0 + "/") }
