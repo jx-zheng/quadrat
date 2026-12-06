@@ -246,7 +246,7 @@ public struct TreemapLayout: Equatable, Sendable {
         let rootArea = max(1, nodes[root].width * nodes[root].height)
         for _ in 0..<4 {
             var opened = false
-            var openedBudget = 8
+            var openedBudget = 4
             // Largest empty bodies first, so a 15 GB runtime is not skipped because a
             // smaller tile was opened earlier in index order.
             let order = nodes.indices.sorted {
@@ -667,14 +667,20 @@ public struct TreemapLayout: Equatable, Sendable {
     /// wrap has to be given at least this much or the tile cannot show it.
     static func minimumNameWidth(_ name: String, bytes: UInt64, height: Double) -> Double {
         let size = ByteFormat.bytes(bytes)
-        var width = 40.0
-        while width < 520 {
-            if LabelFit.fits(name: name, sizeText: size, tileWidth: width, tileHeight: height, header: 0) {
-                return width
-            }
-            width += 8
+        var low = 40.0
+        var high = max(40, Double(name.count) * 7.6 + 16, Double(size.count) * 6.8 + 16)
+        if !LabelFit.fits(name: name, sizeText: size, tileWidth: high, tileHeight: height, header: 0) {
+            high = 520
         }
-        return 520
+        while high - low > 8 {
+            let mid = (low + high) / 2
+            if LabelFit.fits(name: name, sizeText: size, tileWidth: mid, tileHeight: height, header: 0) {
+                high = mid
+            } else {
+                low = mid
+            }
+        }
+        return high
     }
 
     /// Hash and UUID leaves show as the nearest real folder, never as the generated id.
@@ -1405,7 +1411,7 @@ public struct TreemapLayout: Equatable, Sendable {
         // A wide folder's tail is hundreds of entries. Naming them is the demo
         // Library case, not a zoom of the messy fixture, and the search is expensive.
         let parentItems = Int(parent) < store.itemCount.count ? Int(store.itemCount[Int(parent)]) : 0
-        let shortTail = shelvedDirs.count + shelvedFiles.count <= 40 && parentItems <= 2_000
+        let shortTail = shelvedDirs.count + shelvedFiles.count <= 80 && parentItems <= 2_000
         let alreadyShown = Set(boxes.map(\.id))
         shelvedFiles.removeAll { alreadyShown.contains($0.id) }
         shelvedDirs.removeAll { alreadyShown.contains($0.id) }
