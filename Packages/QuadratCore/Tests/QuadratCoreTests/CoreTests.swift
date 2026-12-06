@@ -777,9 +777,7 @@ final class ReadableTileTests: XCTestCase {
     func testScreenFourNamedTileCountIsBetweenFortyAndSixty() {
         let tiles = MacintoshDemoTree.namedTiles(width: 1200, height: 760)
         let labels = tiles.map(\.label)
-        // Unbreakable tokens fold instead of clipping, so the count sits under the old 40
-        // when every project name is a long single token. The floor stays a populated map.
-        XCTAssertGreaterThanOrEqual(tiles.count, 32, "named \(tiles.count) labels \(labels)")
+        XCTAssertGreaterThanOrEqual(tiles.count, 40, "named \(tiles.count) labels \(labels)")
         XCTAssertLessThanOrEqual(tiles.count, 60, "named \(tiles.count) labels \(labels)")
         XCTAssertTrue(labels.contains { $0.contains("Final Cut") }, "labels \(labels)")
         XCTAssertTrue(labels.contains("Screen Recordings"), "labels \(labels)")

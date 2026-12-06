@@ -239,14 +239,29 @@ public enum LabelFit {
     }
 
     /// Full chain, then `first / … / last` when the chain has a hidden middle.
+    /// A trailing hash-like piece (`Atlas-gyeunrzcfqpoti`) can display as `Atlas`.
     private static func displayNames(_ name: String) -> [String] {
         var options = [name]
         let parts = name.components(separatedBy: " / ").filter { !$0.isEmpty }
         if parts.count >= 3 {
-            // A long chain prefers first / … / last. The full path is used only when that does not fit.
             options.insert("\(parts[0]) / … / \(parts[parts.count - 1])", at: 0)
         }
+        if let prefix = readablePrefix(name), !options.contains(prefix) {
+            options.append(prefix)
+        }
         return options
+    }
+
+    /// Drops a long alphanumeric tail after `-` or `_`. The kept piece is a whole token.
+    private static func readablePrefix(_ name: String) -> String? {
+        let pieces = name.split(whereSeparator: { $0 == "-" || $0 == "_" }).map(String.init)
+        guard pieces.count >= 2 else { return nil }
+        let kept = pieces.filter { piece in
+            let hashLike = piece.count >= 8 && piece.allSatisfy { $0.isLetter || $0.isNumber }
+            return !hashLike
+        }
+        guard !kept.isEmpty, kept.count < pieces.count else { return nil }
+        return kept.joined(separator: "-")
     }
 
     private static func wrap(_ name: String, available: Double, maxLines: Int) -> [String]? {
