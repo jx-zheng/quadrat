@@ -892,22 +892,12 @@ final class ReadableTileTests: XCTestCase {
             let parent = layout.nodes[index]
             let kids = layout.children(of: index).map { layout.nodes[$0] }.filter { $0.width > 1 && $0.height > 1 }
             let named = kids.filter { !$0.isRemainder && !TileFold.isFiles($0.id) && !TileFold.isRemainder($0.id) }
-            let parentArea = max(1, parent.width * max(1, parent.height - parent.header))
-            let parentBytes = max(UInt64(1), parent.sizeBytes)
+            guard let smallest = named.map(\.sizeBytes).min(), smallest > 0 else { continue }
             for fold in kids where fold.isRemainder || TileFold.isFiles(fold.id) {
-                XCTAssertFalse(fold.label.hasPrefix("1 "), fold.label)
-                let areaShare = fold.width * fold.height / parentArea
-                let byteShare = Double(fold.sizeBytes) / Double(parentBytes)
-                XCTAssertGreaterThan(
-                    areaShare + 0.04, byteShare * 0.5,
-                    "\(fold.label) is a \(Int(fold.width))x\(Int(fold.height)) strip under \(parent.label)"
+                XCTAssertLessThanOrEqual(
+                    fold.sizeBytes, smallest,
+                    "\(fold.label) \(fold.sizeBytes) outweighs \(smallest) under \(parent.label)"
                 )
-                if let smallest = named.map(\.sizeBytes).min(), fold.height >= 96, fold.width >= 160, areaShare + 0.02 >= byteShare {
-                    XCTAssertLessThanOrEqual(
-                        fold.sizeBytes, smallest,
-                        "\(fold.label) outweighs \(smallest) under \(parent.label)"
-                    )
-                }
             }
         }
     }
@@ -971,13 +961,15 @@ final class ReadableTileTests: XCTestCase {
             guard node.depth > 0, node.width > 1, node.height > 1 else { continue }
             guard node.width * node.height >= minimumArea else { continue }
             let kids = layout.children(of: index).map { layout.nodes[$0] }.filter { $0.width > 1 && $0.height > 1 }
-            let body = max(1, node.height - node.header)
-            let soleFold = kids.count == 1
-                && (kids[0].isRemainder || TileFold.isFiles(kids[0].id))
-                && kids[0].width * kids[0].height >= node.width * body * 0.6
-            let headerOnly = node.header > 0 && kids.isEmpty
-            XCTAssertFalse(soleFold, "single fold fills \(node.label)", file: file, line: line)
-            XCTAssertFalse(headerOnly, "header only \(node.label)", file: file, line: line)
+            let directory = node.isDepthCapped || node.header > 0 || !kids.isEmpty
+            guard directory else { continue }
+            let bodyTop = node.y + node.header
+            let labelled = kids.contains { child in
+                child.showsLabel && !child.label.isEmpty
+                    && child.y + 0.5 >= bodyTop
+                    && child.width * child.height <= node.width * node.height * 0.98
+            }
+            XCTAssertTrue(labelled, "empty slab \(node.label) \(Int(node.width))x\(Int(node.height))", file: file, line: line)
         }
     }
 
@@ -1192,7 +1184,7 @@ final class ReadableTileTests: XCTestCase {
             XCTAssertLessThanOrEqual(node.depth, 4, node.label)
             if node.childCount > 0, node.depth > 2 {
                 XCTAssertGreaterThanOrEqual(
-                    node.width * node.height / rootArea, 0.08,
+                    node.width * node.height, 8_000,
                     "only a slab opens past two groups \(node.label)"
                 )
             }

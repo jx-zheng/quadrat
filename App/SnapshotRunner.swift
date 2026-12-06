@@ -230,42 +230,35 @@ enum SnapshotRunner {
         }
     }
 
-    /// A tile above this area that is only a header, or one fold filling its body, is a blank slab.
+    /// A drawn directory above this area whose body contains no labelled tile is a slab.
+    /// The check reads the tiles that were painted, so a named header over an empty body fails.
     private static func requireNoLargeSlabs(_ model: AppModel, context: String) {
-        let layout = model.picture.layout
-        guard layout.nodes.indices.contains(layout.root) else { return }
+        let tiles = model.picture.tiles.filter { $0.width > 1 && $0.height > 1 }
         let minimumArea = 8_000.0
-        for index in layout.nodes.indices {
-            let node = layout.nodes[index]
-            guard node.depth > 0, node.width > 1, node.height > 1 else { continue }
-            guard node.width * node.height >= minimumArea else { continue }
-            var kids: [TreemapNode] = []
-            if node.childCount > 0 {
-                let end = node.childStart + node.childCount
-                if node.childStart >= 0, end <= layout.childIndex.count {
-                    for slot in node.childStart..<end {
-                        let child = layout.childIndex[slot]
-                        if layout.nodes.indices.contains(child) {
-                            let tile = layout.nodes[child]
-                            if tile.width > 1, tile.height > 1 { kids.append(tile) }
-                        }
-                    }
-                }
+        var found = 0
+        for tile in tiles {
+            let area = tile.width * tile.height
+            guard area >= minimumArea else { continue }
+            guard model.store.isDirectory(tile.id) else { continue }
+            let hasChild = Int(tile.id) < model.store.firstChild.count && model.store.firstChild[Int(tile.id)] != 0
+            guard hasChild else { continue }
+            let bodyTop = tile.y + max(0, tile.header)
+            let labelledInside = tiles.contains { other in
+                other.id != tile.id
+                    && other.showsLabel
+                    && !other.name.isEmpty
+                    && other.x >= tile.x - 0.5
+                    && other.y >= bodyTop - 0.5
+                    && other.x + other.width <= tile.x + tile.width + 0.5
+                    && other.y + other.height <= tile.y + tile.height + 0.5
+                    && other.width * other.height <= area * 0.98
             }
-            let body = max(1, node.height - node.header)
-            let soleFold = kids.count == 1
-                && (kids[0].isRemainder || TileFold.isFiles(kids[0].id))
-                && kids[0].width * kids[0].height >= node.width * body * 0.6
-            let headerOnly = node.header > 0 && kids.isEmpty
-                && model.store.isDirectory(node.id)
-                && Int(node.id) < model.store.firstChild.count
-                && model.store.firstChild[Int(node.id)] != 0
-            if soleFold || headerOnly {
-                let why = soleFold ? "single fold" : "header only"
-                FileHandle.standardError.write(Data("slab \(why) \(node.label) \(Int(node.width))x\(Int(node.height)) in \(context)\n".utf8))
-                exit(1)
+            if !labelledInside {
+                found += 1
+                FileHandle.standardError.write(Data("slab \(tile.name) \(Int(tile.width))x\(Int(tile.height)) in \(context)\n".utf8))
             }
         }
+        if found > 0 { exit(1) }
         FileHandle.standardError.write(Data("slabs 0 in \(context)\n".utf8))
     }
 

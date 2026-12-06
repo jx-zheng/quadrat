@@ -24,6 +24,7 @@ final class TreemapMapView: NSView {
 
     private let tilesLayer = CALayer()
     private let highlightLayer = CALayer()
+    private let cursorLayer = CAShapeLayer()
     private let cardLayer = CALayer()
     private let cardTitle = CATextLayer()
     private let cardPath = CATextLayer()
@@ -54,6 +55,7 @@ final class TreemapMapView: NSView {
         CATransaction.setDisableActions(true)
         guard let id, let rect = rects[id] else {
             cardLayer.isHidden = true
+            cursorLayer.isHidden = true
             lastCardID = nil
             CATransaction.commit()
             return
@@ -66,8 +68,11 @@ final class TreemapMapView: NSView {
             cardMeta.string = copy.meta
             lastCardID = id
         }
+        // A snapshot has no pointer yet. Pin it just inside the tile's bottom edge
+        // so the card can sit in the 14 pt gap outside the tile, next to that point.
         let cursorX = Double(cursor?.x ?? rect.midX)
-        let cursorY = Double(cursor?.y ?? rect.midY)
+        let cursorY = Double(cursor?.y ?? (rect.maxY - 10))
+        showCursor(at: CGPoint(x: cursorX, y: cursorY), snapshot: cursor == nil)
         let placed = HoverCardLayout.origin(
             cursorX: cursorX,
             cursorY: cursorY,
@@ -81,6 +86,13 @@ final class TreemapMapView: NSView {
         )
         cardLayer.isHidden = false
         CATransaction.commit()
+    }
+
+    /// A small pointer drawn for the pinned hover screenshot. Live moves use the system cursor.
+    private func showCursor(at point: CGPoint, snapshot: Bool) {
+        cursorLayer.isHidden = !snapshot
+        guard snapshot else { return }
+        cursorLayer.frame = CGRect(x: point.x - 1, y: point.y - 1, width: 16, height: 20)
     }
 
     /// True when the highlight layer is visible. The frame is in this view's flipped layer space.
@@ -106,6 +118,21 @@ final class TreemapMapView: NSView {
         highlightLayer.cornerRadius = 3
         highlightLayer.isHidden = true
         highlightLayer.zPosition = 1
+        let arrow = CGMutablePath()
+        arrow.move(to: CGPoint(x: 1, y: 1))
+        arrow.addLine(to: CGPoint(x: 1, y: 16))
+        arrow.addLine(to: CGPoint(x: 5, y: 12))
+        arrow.addLine(to: CGPoint(x: 9, y: 19))
+        arrow.addLine(to: CGPoint(x: 12, y: 17))
+        arrow.addLine(to: CGPoint(x: 8, y: 11))
+        arrow.addLine(to: CGPoint(x: 13, y: 11))
+        arrow.closeSubpath()
+        cursorLayer.path = arrow
+        cursorLayer.fillColor = NSColor.white.cgColor
+        cursorLayer.strokeColor = NSColor.black.cgColor
+        cursorLayer.lineWidth = 1
+        cursorLayer.isHidden = true
+        cursorLayer.zPosition = 3
         layer?.addSublayer(tilesLayer)
         layer?.addSublayer(highlightLayer)
         installCard()
@@ -135,6 +162,7 @@ final class TreemapMapView: NSView {
         style(cardSize, size: 16, alpha: 1, frame: CGRect(x: 10, y: 40, width: 212, height: 20), wrap: false)
         style(cardMeta, size: 10, alpha: 0.72, frame: CGRect(x: 10, y: 62, width: 212, height: 28), wrap: true)
         layer?.addSublayer(cardLayer)
+        layer?.addSublayer(cursorLayer)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -278,6 +306,12 @@ final class TreemapMapView: NSView {
             if index < tiles.count {
                 let tile = tiles[index]
                 let rect = CGRect(x: tile.x, y: tile.y, width: max(tile.width, 0), height: max(tile.height, 0))
+                let signature = "\(tile.id)|\(Int(rect.width.rounded()))|\(Int(rect.height.rounded()))|\(tile.header)|\(tile.name)|\(tile.sizeText)"
+                if box.name == signature {
+                    box.isHidden = rect.width < 1 || rect.height < 1
+                    continue
+                }
+                box.name = signature
                 box.frame = rect
                 box.isHidden = rect.width < 1 || rect.height < 1
                 let rgb = QuadratTheme.components(tile.kind, scheme, variant: tile.id)

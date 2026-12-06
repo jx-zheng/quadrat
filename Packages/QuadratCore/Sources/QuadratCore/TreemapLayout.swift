@@ -246,28 +246,27 @@ public struct TreemapLayout: Equatable, Sendable {
         let rootArea = max(1, nodes[root].width * nodes[root].height)
         for _ in 0..<4 {
             var opened = false
-            for index in nodes.indices {
+            var openedBudget = 8
+            // Largest empty bodies first, so a 15 GB runtime is not skipped because a
+            // smaller tile was opened earlier in index order.
+            let order = nodes.indices.sorted {
+                nodes[$0].width * nodes[$0].height > nodes[$1].width * nodes[$1].height
+            }
+            for index in order {
+                if openedBudget == 0 { break }
                 let node = nodes[index]
                 guard node.depth > 0, node.width > 1, node.height > 1 else { continue }
                 let share = node.width * node.height / rootArea
-                // Past two grouping levels, only a slab (a runtime-sized tile) opens.
-                let bigEnough = node.depth < 3 ? share >= 0.04 : share >= 0.08
+                let area = node.width * node.height
+                // A body of about 8000 pt² can hold a labelled child. The share test
+                // still opens a smaller tile that dominates its level.
+                let bigEnough = area >= 8_000 || (node.depth < 3 ? share >= 0.04 : share >= 0.08)
                 guard bigEnough else { continue }
                 guard !node.isRemainder, !TileFold.isRemainder(node.id), !TileFold.isFiles(node.id) else { continue }
                 if BundleLeaf.isLeaf(store.name(of: node.id)) { continue }
                 guard store.isDirectory(node.id) else { continue }
                 let hasChild = Int(node.id) < store.firstChild.count && store.firstChild[Int(node.id)] != 0
                 guard hasChild else { continue }
-                // The wide-zoom fixture is 50k direct hash entries. Anything smaller, including
-                // a dyld cache directory and a runtime folder, still opens so the tile is not
-                // one fold. Counting stops at the cap; the 50k case does not get a second layout.
-                var direct = 0
-                var cursor = store.firstChild[Int(node.id)]
-                while cursor != 0, direct <= 40_000, Int(cursor) < store.nextSibling.count {
-                    direct += 1
-                    cursor = store.nextSibling[Int(cursor)]
-                }
-                if direct > 40_000 { continue }
                 var label = nodes[index].label
                 var header = headerHeight(for: label, bytes: node.sizeBytes, width: node.width, height: node.height)
                 if header == 0 {
@@ -295,6 +294,15 @@ public struct TreemapLayout: Equatable, Sendable {
                 let soleFold = visible.count == 1 && (nodes[visible[0]].isRemainder || TileFold.isFiles(nodes[visible[0]].id))
                     && nodes[visible[0]].width * nodes[visible[0]].height >= node.width * body * 0.6
                 guard visible.isEmpty || soleFold else { continue }
+                // Count only a tile we are about to open. A filled parent skips this walk,
+                // which is what made a wide zoom pay for every large directory.
+                var direct = 0
+                var cursor = store.firstChild[Int(node.id)]
+                while cursor != 0, direct <= 160, Int(cursor) < store.nextSibling.count {
+                    direct += 1
+                    cursor = store.nextSibling[Int(cursor)]
+                }
+                if direct > 160 { continue }
                 if soleFold {
                     let child = visible[0]
                     nodes[child].width = 0
@@ -311,6 +319,7 @@ public struct TreemapLayout: Equatable, Sendable {
                 depth: node.depth, header: header
             ) {
                 opened = true
+                openedBudget -= 1
             }
             }
             if !opened { break }
@@ -695,6 +704,20 @@ public struct TreemapLayout: Equatable, Sendable {
         return current
     }
 
+    /// Width of the longest unbreakable token, plus the label inset. A name that cannot
+    /// wrap has to be given at least this much or the tile cannot show it.
+    static func minimumNameWidth(_ name: String, bytes: UInt64, height: Double) -> Double {
+        let size = ByteFormat.bytes(bytes)
+        var width = 40.0
+        while width < 520 {
+            if LabelFit.fits(name: name, sizeText: size, tileWidth: width, tileHeight: height, header: 0) {
+                return width
+            }
+            width += 8
+        }
+        return 520
+    }
+
     /// Hash and UUID leaves show as the nearest real folder, never as the generated id.
     private static func readableLeaf(store: NodeStore, leaf: UInt32, chain: ChainCollapse.Chain, metric: SizeMetric) -> String {
         let raw = store.name(of: leaf)
@@ -956,9 +979,11 @@ public struct TreemapLayout: Equatable, Sendable {
                 pool.append(item)
                 continue
             }
-            let kept = batch.reduce(0.0) { $0 + $1.weight }
-            let dropped = item.weight - kept
-            if dropped > 1 {
+            let keptIDs = Set(batch.map(\.id))
+            let beforeBytes = foldBytes
+            shelveUnkept(store: store, id: item.id, kept: keptIDs, hops: 3, foldCount: &foldCount, foldBytes: &foldBytes, folded: &folded)
+            let dropped = item.weight - batch.reduce(0.0) { $0 + $1.weight }
+            if foldBytes == beforeBytes, dropped > 1 {
                 foldCount += 1
                 foldBytes += dropped
             }
@@ -972,6 +997,39 @@ public struct TreemapLayout: Equatable, Sendable {
             folded.append(contentsOf: extra)
         }
         return Array(ranked.prefix(keep))
+    }
+
+    /// Children a wrapper did not surface become real fold entries, so a later pass can name them.
+    private func shelveUnkept(
+        store: NodeStore,
+        id: UInt32,
+        kept: Set<UInt32>,
+        hops: Int,
+        foldCount: inout Int,
+        foldBytes: inout Double,
+        folded: inout [Squarify.Item]
+    ) {
+        guard hops > 0, store.isDirectory(id), Int(id) < store.firstChild.count else { return }
+        var child = store.firstChild[Int(id)]
+        var seen = 0
+        while child != 0, Int(child) < store.nextSibling.count, seen < 40 {
+            let next = store.nextSibling[Int(child)]
+            seen += 1
+            let chain = ChainCollapse.resolve(store: store, start: child, metric: options.metric)
+            let wrapper = Self.wrapperNames.contains(store.name(of: child).lowercased())
+                || Self.wrapperNames.contains(store.name(of: chain.leaf).lowercased())
+            if kept.contains(child) || kept.contains(chain.leaf) || wrapper {
+                shelveUnkept(store: store, id: chain.leaf, kept: kept, hops: hops - 1, foldCount: &foldCount, foldBytes: &foldBytes, folded: &folded)
+            } else {
+                let weight = Double(store.bytes(child, options.metric))
+                if weight > 0 {
+                    folded.append(Squarify.Item(id: child, weight: weight))
+                    foldCount += 1
+                    foldBytes += weight
+                }
+            }
+            child = next
+        }
     }
 
     private func collectSurface(
@@ -1376,6 +1434,133 @@ public struct TreemapLayout: Equatable, Sendable {
         // large enough to label. Peel those items off until the tail is the small part.
         peelHeavyTail(TileFold.remainderID(parent: parent), shelved: &shelvedDirs, files: false)
         peelHeavyTail(TileFold.filesID(parent: parent), shelved: &shelvedFiles, files: true)
+        // A fold may not outweigh the smallest named sibling. Pull the biggest
+        // folded items back into the named set, then lay the parent out once.
+        // Laying after each pull lets the still-heavy fold squash every label.
+        let savedNamed = named
+        let savedBoxes = boxes
+        let savedShelvedDirs = shelvedDirs
+        let savedShelvedFiles = shelvedFiles
+        let savedCounts = (filesCount, filesBytes, foldCount, foldBytes)
+        var promotions = 0
+        let alreadyShown = Set(boxes.map(\.id))
+        shelvedFiles.removeAll { alreadyShown.contains($0.id) }
+        shelvedDirs.removeAll { alreadyShown.contains($0.id) }
+        while promotions < 24 {
+            promotions += 1
+            let shownWeights = boxes.compactMap { box -> Double? in
+                if TileFold.isRemainder(box.id) || TileFold.isFiles(box.id) { return nil }
+                let bytes = Double(store.bytes(box.id, options.metric))
+                return bytes > 0 ? bytes : nil
+            }
+            let bar = shownWeights.min() ?? named.map(\.weight).min() ?? 0
+            let dirHeavy = foldCount > 0 && foldBytes > bar + 1
+            let fileHeavy = filesCount > 0 && filesBytes > bar + 1
+            if !dirHeavy && !fileHeavy { break }
+            var fromFiles = fileHeavy && (!dirHeavy || filesBytes >= foldBytes || shelvedDirs.isEmpty)
+            if fromFiles && shelvedFiles.isEmpty { fromFiles = false }
+            if !fromFiles && shelvedDirs.isEmpty { fromFiles = true }
+            let pool = fromFiles ? shelvedFiles : shelvedDirs
+            guard let next = pool.max(by: { $0.weight < $1.weight }) else { break }
+            if fromFiles {
+                shelvedFiles.removeAll { $0.id == next.id }
+                filesCount = max(0, filesCount - 1)
+                filesBytes = max(0, filesBytes - next.weight)
+                if filesCount == 0 { filesBytes = 0 }
+            } else {
+                shelvedDirs.removeAll { $0.id == next.id }
+                foldCount = max(0, foldCount - 1)
+                foldBytes = max(0, foldBytes - next.weight)
+                if foldCount == 0 { foldBytes = 0 }
+            }
+            named.append(next)
+        }
+        if promotions > 1 {
+            let laid = lay()
+            let rows = rowLayout()
+            func tailIsSmall(_ candidate: [LayoutBox]) -> Bool {
+                let smallest = candidate.compactMap { box -> Double? in
+                    if TileFold.isRemainder(box.id) || TileFold.isFiles(box.id) { return nil }
+                    let bytes = Double(store.bytes(box.id, options.metric))
+                    return bytes > 0 ? bytes : nil
+                }.min() ?? 0
+                return foldBytes <= smallest + 1 && filesBytes <= smallest + 1
+            }
+            if !laid.isEmpty, laid.allSatisfy(fits), tailIsSmall(laid) {
+                boxes = laid
+            } else if !rows.isEmpty, rows.allSatisfy(fits), tailIsSmall(rows) {
+                boxes = rows
+            } else {
+                named = savedNamed
+                boxes = savedBoxes
+                shelvedDirs = savedShelvedDirs
+                shelvedFiles = savedShelvedFiles
+                (filesCount, filesBytes, foldCount, foldBytes) = savedCounts
+            }
+        }
+        func rowLayout() -> [LayoutBox] {
+            struct Cell { var id: UInt32; var minWidth: Double; var weight: Double }
+            let rowHeight = max(options.minTileHeight, 56)
+            func chosenName(_ id: UInt32, fallback: String, bytes: UInt64) -> String {
+                if TileFold.isRemainder(id) || TileFold.isFiles(id) { return fallback }
+                let chain = ChainCollapse.resolve(store: store, start: id, metric: options.metric)
+                let readable = Self.readableLeaf(store: store, leaf: chain.leaf, chain: chain, metric: options.metric)
+                return readable.isEmpty ? fallback : readable
+            }
+            var cells: [Cell] = named.map { item in
+                let bytes = UInt64(max(0, item.weight.rounded()))
+                let chain = ChainCollapse.resolve(store: store, start: item.id, metric: options.metric)
+                let title = chosenName(item.id, fallback: store.name(of: chain.leaf), bytes: bytes)
+                return Cell(id: item.id, minWidth: Self.minimumNameWidth(title, bytes: bytes, height: rowHeight), weight: item.weight)
+            }
+            if filesCount > 0, filesBytes > 0 {
+                let bytes = UInt64(max(0, filesBytes.rounded()))
+                let title = "\(filesCount) files"
+                cells.append(Cell(id: TileFold.filesID(parent: parent), minWidth: Self.minimumNameWidth(title, bytes: bytes, height: rowHeight), weight: filesBytes))
+            }
+            if foldCount > 0, foldBytes > 0 {
+                let bytes = UInt64(max(0, foldBytes.rounded()))
+                let title = "\(foldCount) smaller items"
+                cells.append(Cell(id: TileFold.remainderID(parent: parent), minWidth: Self.minimumNameWidth(title, bytes: bytes, height: rowHeight), weight: foldBytes))
+            }
+            guard !cells.isEmpty else { return [] }
+            let gap = options.gap
+            var rows: [[Cell]] = []
+            var current: [Cell] = []
+            var used = 0.0
+            for cell in cells.sorted(by: { $0.weight > $1.weight }) {
+                let next = used + (current.isEmpty ? 0 : gap) + cell.minWidth
+                if !current.isEmpty, next > width + 0.5 {
+                    rows.append(current)
+                    current = [cell]
+                    used = cell.minWidth
+                } else {
+                    current.append(cell)
+                    used = next
+                }
+            }
+            if !current.isEmpty { rows.append(current) }
+            let needed = Double(rows.count) * rowHeight + Double(max(0, rows.count - 1)) * gap
+            guard needed <= height + 0.5 else { return [] }
+            let spareHeight = max(0, height - needed)
+            let grown = rowHeight + (rows.isEmpty ? 0 : spareHeight / Double(rows.count))
+            var produced: [LayoutBox] = []
+            var cursorY = y
+            for row in rows {
+                let gaps = gap * Double(max(0, row.count - 1))
+                let spare = max(0, width - gaps - row.reduce(0) { $0 + $1.minWidth })
+                let weight = max(1, row.reduce(0) { $0 + $1.weight })
+                var cursorX = x
+                for cell in row {
+                    let extra = spare * cell.weight / weight
+                    let cellWidth = min(width, cell.minWidth + extra)
+                    produced.append(LayoutBox(id: cell.id, x: cursorX, y: cursorY, width: cellWidth, height: grown))
+                    cursorX += cellWidth + gap
+                }
+                cursorY += grown + gap
+            }
+            return produced
+        }
         if boxes.allSatisfy(fits) {
             var seen: Set<UInt32> = []
             let unique = boxes.filter { seen.insert($0.id).inserted }
