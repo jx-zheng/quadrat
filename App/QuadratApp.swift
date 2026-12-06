@@ -38,7 +38,7 @@ struct SettingsView: View {
                 Text("On Disk").tag(SizeMetric.allocated)
                 Text("Logical").tag(SizeMetric.logical)
             }
-            Text("On Disk is the space the file occupies. Logical is the size you would copy, so sparse disk images stay honest. Both are kept from the scan.")
+            Text("On Disk is the space the file occupies. Logical is the size a copy would take. A sparse disk image is large in Logical and small in On Disk. Both numbers come from the scan.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

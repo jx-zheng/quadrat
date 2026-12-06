@@ -1,8 +1,10 @@
 # Quadrat
 
-A minimal, native macOS disk-usage visualizer. Pick a disk, see a squarified treemap of what is using the space, hover for the path and size, drill in, and reveal or move items to the Trash.
+Quadrat draws one disk as a treemap. A rectangle's area is the bytes that file or folder uses.
 
-Quadrat reads file sizes only. Nothing is uploaded, and nothing is deleted except through Finder’s Trash.
+Choose a volume, or drop a folder on the Dock icon. Hover shows the path and the size. Click a tile to open that folder. Reveal in Finder, or move the item to the Trash.
+
+It reads sizes and does not upload them. Deleting goes through Finder's Trash.
 
 ## Layout
 
@@ -43,7 +45,11 @@ Quadrat.app/Contents/MacOS/Quadrat --perf /some/dir --out perf.json --idle-secon
 
 `--snapshot` writes the six screens in light and dark. `--perf` scans an in-memory tree of 1.5 million files, scans the given directory, scans `/`, then records idle CPU and frame times.
 
-Hosted CI runners can report `CGPreflightPostEventAccess` as true and still drop every posted `CGEvent` before it reaches the process (`eventDelivery` `none`, `monitorHits` 0). The CI report then times `window.sendEvent` and stores those numbers under `e2e_synthetic_dispatch`. That is an in-process dispatch, not an end-to-end mouse measurement. On a Mac that can post events, the real number is:
+A hosted runner can return true from `CGPreflightPostEventAccess` and still drop every posted `CGEvent`. The report then has `eventDelivery` `none` and `monitorHits` 0.
+
+Those runs time `window.sendEvent` and store the numbers under `e2e_synthetic_dispatch`. The samples never leave the process.
+
+On a Mac where a posted event reaches Quadrat:
 
 ```bash
 Quadrat.app/Contents/MacOS/Quadrat --measure-hover --out hover.json

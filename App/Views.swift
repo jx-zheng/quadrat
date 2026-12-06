@@ -92,7 +92,7 @@ struct DiskPickerView: View {
                 .disabled(model.selectedVolume?.isNetwork ?? true)
                 .keyboardShortcut(.defaultAction)
             }
-            Text("Tip: drop any folder on the Dock icon to map just that folder.")
+            Text("Drop a folder on the Dock icon to map that folder.")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
             Spacer()
@@ -220,9 +220,9 @@ struct FullDiskAccessCard: View {
                         .foregroundStyle(.white)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Allow Full Disk Access to see everything")
+                    Text("Allow Full Disk Access to read Mail, Messages, Safari, and Photos")
                         .font(.system(size: 16, weight: .semibold))
-                    Text("macOS hides Mail, Messages, Safari, Photos internals, other apps' containers and Time Machine data from apps without Full Disk Access. Without it, Quadrat still maps the rest and marks what it couldn't read.")
+                    Text("Without Full Disk Access, macOS hides Mail, Messages, Safari, Photos, other apps' containers, and Time Machine local snapshots. Quadrat maps the rest and marks the folders it did not read.")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -245,7 +245,7 @@ struct FullDiskAccessCard: View {
                 VStack(alignment: .leading, spacing: 3) {
                     step(1, "Click ", bold: "Open System Settings", rest: ".")
                     step(2, "Turn on ", bold: "Quadrat", rest: " and authenticate.")
-                    Text("3. Come back. Quadrat notices on its own, with no relaunch.")
+                    Text("3. Return to Quadrat. It reads the setting again. No relaunch.")
                 }
                 .font(.system(size: 12))
             }
@@ -277,7 +277,7 @@ struct FullDiskAccessCard: View {
                 .shadow(color: .black.opacity(0.28), radius: 30, y: 12)
         )
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Allow Full Disk Access to see everything")
+        .accessibilityLabel("Allow Full Disk Access to read Mail, Messages, Safari, and Photos")
     }
 
     private func step(_ n: Int, _ prefix: String, bold: String, rest: String) -> Text {
@@ -831,7 +831,7 @@ struct TooltipCard: View {
             bits.append("logical \(ByteFormat.bytes(logical)) (sparse)")
         }
         if flags.contains(.hardLinkDuplicate) { bits.append("hard link, not counted twice") }
-        if flags.contains(.mayShareBlocks) { bits.append("may include shared cloned data") }
+        if flags.contains(.mayShareBlocks) { bits.append("shares blocks with other files") }
         if flags.contains(.symlink) { bits.append("symbolic link") }
         return bits.joined(separator: " · ")
     }
@@ -1056,8 +1056,8 @@ struct TrashCard: View {
         let freed = model.store.rootID == 0 ? 0 : model.store.freedIfDeleted(id)
         let shares = model.store.flags(id).contains(.mayShareBlocks)
         if shares {
-            return "About \(ByteFormat.bytes(freed)) would be freed. Space comes back when the Trash is emptied. Files that are APFS clones of other files may free less than shown."
+            return "This file shares blocks with other files. Emptying the Trash frees \(ByteFormat.bytes(freed))."
         }
-        return "Space comes back when the Trash is emptied. Files that are APFS clones of other files may free less than shown."
+        return "Emptying the Trash frees this space."
     }
 }
