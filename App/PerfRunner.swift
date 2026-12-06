@@ -576,7 +576,7 @@ enum RenderBench {
             mouseButton: .left
         ) else { return nil }
         let created = CACurrentMediaTime()
-        CGEventPostToPid(ProcessInfo.processInfo.processIdentifier, event)
+        event.postToPid(ProcessInfo.processInfo.processIdentifier)
         return created
     }
 
