@@ -283,15 +283,30 @@ jobs:
             fi
           done
           echo "window rect: ${RECT:-none}"
-          if [ -n "$RECT" ]; then
-            screencapture -R "$RECT" -V 80 "$MOV" >/tmp/quadrat-demo/screencapture.log 2>&1 &
-          else
-            screencapture -V 80 "$MOV" >/tmp/quadrat-demo/screencapture.log 2>&1 &
+          # Region video capture fails on the hosted display ("operation could not
+          # be completed"). Try the window rect, then the whole display.
+          capture() {
+            rm -f "$MOV"
+            if [ -n "$1" ]; then
+              screencapture -R "$1" -V 80 "$MOV" > /tmp/quadrat-demo/screencapture.log 2>&1
+            else
+              screencapture -V 80 "$MOV" > /tmp/quadrat-demo/screencapture.log 2>&1
+            fi
+          }
+          set +e
+          capture "$RECT"
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ] || [ ! -s "$MOV" ]; then
+            echo "region capture failed ($status); recording the display"
+            cat /tmp/quadrat-demo/screencapture.log || true
+            set +e
+            capture ""
+            status=$?
+            set -e
           fi
-          CAP=$!
+          echo "screencapture exit $status"
           wait "$APP" || true
-          # Let screencapture finish the file. Trailing black is cut below.
-          wait "$CAP" || true
           echo "--- screencapture log ---"
           cat /tmp/quadrat-demo/screencapture.log || true
           test -s "$MOV"
