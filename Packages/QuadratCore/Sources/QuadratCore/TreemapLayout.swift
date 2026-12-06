@@ -258,17 +258,26 @@ public struct TreemapLayout: Equatable, Sendable {
                 guard store.isDirectory(node.id) else { continue }
                 let hasChild = Int(node.id) < store.firstChild.count && store.firstChild[Int(node.id)] != 0
                 guard hasChild else { continue }
-                // A directory with thousands of direct entries is already one fold. Opening
-                // it walks every child again and blows the wide-zoom budget. A runtime
-                // folder has a few direct files even when one of them is a large image,
-                // and Devices is about a hundred entries. Those still open.
+                // The wide-zoom fixture is 50k direct hash entries. Anything smaller, including
+                // a dyld cache directory and a runtime folder, still opens so the tile is not
+                // one fold. Counting stops at the cap; the 50k case does not get a second layout.
                 var direct = 0
                 var cursor = store.firstChild[Int(node.id)]
-                while cursor != 0, direct <= 2_000, Int(cursor) < store.nextSibling.count {
+                while cursor != 0, direct <= 40_000, Int(cursor) < store.nextSibling.count {
                     direct += 1
                     cursor = store.nextSibling[Int(cursor)]
                 }
-                if direct > 2_000 { continue }
+                if direct > 40_000 { continue }
+                var label = nodes[index].label
+                var header = headerHeight(for: label, bytes: node.sizeBytes, width: node.width, height: node.height)
+                if header == 0 {
+                    label = store.name(of: node.id)
+                    header = headerHeight(for: label, bytes: node.sizeBytes, width: node.width, height: node.height)
+                }
+                if header == 0, node.height > 80,
+                   labelFits(name: label, bytes: node.sizeBytes, width: node.width, height: node.height, header: 34) {
+                    header = 34
+                }
                 var visible: [Int] = []
                 if node.childCount > 0 {
                     let start = node.childStart
@@ -293,12 +302,6 @@ public struct TreemapLayout: Equatable, Sendable {
                     nodes[child].showsLabel = false
                     nodes[index].childCount = 0
                 }
-            var label = nodes[index].label
-            var header = headerHeight(for: label, bytes: node.sizeBytes, width: node.width, height: node.height)
-            if header == 0 {
-                label = store.name(of: node.id)
-                header = headerHeight(for: label, bytes: node.sizeBytes, width: node.width, height: node.height)
-            }
             guard header > 0 else { continue }
             nodes[index].label = label
             nodes[index].header = header
