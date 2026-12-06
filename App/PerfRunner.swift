@@ -132,6 +132,29 @@ enum PerfRunner {
         }
     }
 
+    /// Real-mouse hover numbers for a Mac that can post events. Prints JSON and does not scan a disk.
+    static func runHoverMeasurement(arguments: [String]) {
+        let out = value(after: "--out", in: arguments)
+        let access = CGPreflightPostEventAccess()
+        FileHandle.standardError.write(Data("CGPreflightPostEventAccess \(access)\n".utf8))
+        let store = MacintoshDemoTree.build().store
+        let frames = RenderBench.measureInteraction(
+            store: store, hoverSamples: 200, zoomSamples: 4, width: 1440, height: 900, scale: 2
+        )
+        var report = frames.json
+        report["postEventAccess"] = access
+        report["mode"] = "measure-hover"
+        let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
+        if let out, let data {
+            let url = URL(fileURLWithPath: out)
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url)
+        }
+        if let data, let text = String(data: data, encoding: .utf8) {
+            FileHandle.standardOutput.write(Data(text.utf8))
+        }
+    }
+
     /// Zoom into a home folder and its Library, each sitting on 50k hash entries.
     static func runWideZoom(arguments: [String]) {
         let out = value(after: "--out", in: arguments)
@@ -207,11 +230,13 @@ enum PerfRunner {
             lister: BulkDirectoryListing(),
             fallback: POSIXListing()
         )
+        let seconds = Date().timeIntervalSince(started)
+        let peak = sampler.stop()
+        // Clone sizes are corrected after the peak sample. The probe walks every large
+        // file, and counting it in the peak was the jump from ~36 MB to ~43 MB.
         if path == "/" || path == "/System/Volumes/Data" {
             CloneProbe.apply(store: &store, rootPath: path)
         }
-        let seconds = Date().timeIntervalSince(started)
-        let peak = sampler.stop()
         let stats = engine.statistics()
         return Phase(json: [
             "kind": "filesystem",
@@ -287,6 +312,7 @@ enum RenderBench {
         var syntheticDispatch: Bool = false
         var pixelChecks: Int = 0
         var pixelHits: Int = 0
+        var postEventAccess: Bool = false
         var zoomP50Ms: Double
         var zoomP99Ms: Double
         var zoomSpikes: [Double] = []
@@ -318,6 +344,7 @@ enum RenderBench {
                 "hoverDrawCount": hoverDrawCount,
                 "pixelChecks": pixelChecks,
                 "pixelHits": pixelHits,
+                "postEventAccess": postEventAccess,
                 "method": """
                 handler_ms is the duration of mouseMoved(with:) for a synthetic NSEvent created in-process. \
                 cpu_commit_ms is that duration plus renderHoverFrame, which calls CATransaction.flush and displayIfNeeded on the highlight and card. \
@@ -325,7 +352,7 @@ enum RenderBench {
                 commit_ms is the time from that same CGEvent creation to CATransaction.flush returning after the hover layers were updated. \
                 present_ms is the time from CGEvent creation to the CADisplayLink targetTimestamp of the callback that just fired, when the commit finishes before that vsync. The event is posted immediately after that callback. If the commit misses the vsync, present_ms is the following targetTimestamp. \
                 displayHz is the median gap between successive targetTimestamps. \
-                When the posted CGEvent does not reach the view, delivery_ms, commit_ms, and present_ms are omitted and the same three measurements taken with window.sendEvent are reported under e2e_synthetic_dispatch.
+                When the posted CGEvent does not reach the view, delivery_ms, commit_ms, and present_ms are omitted. The same three timings taken with window.sendEvent are reported under e2e_synthetic_dispatch. That block is an in-process dispatch, not an end-to-end mouse measurement. postEventAccess is CGPreflightPostEventAccess. Run Quadrat --measure-hover on a Mac that can post events for the real number.
                 """
             ]
             if e2eSamples > 0 {
@@ -516,6 +543,7 @@ enum RenderBench {
             syntheticDispatch: presented.synthetic,
             pixelChecks: presented.pixelChecks,
             pixelHits: presented.pixelHits,
+            postEventAccess: presented.postEventAccess,
             zoomP50Ms: percentile(zoomTimes, 0.50),
             zoomP99Ms: percentile(zoomTimes, 0.99),
             zoomSpikes: zoomSpikeTimes,
@@ -536,9 +564,10 @@ enum RenderBench {
         var synthetic: Bool = false
         var pixelChecks: Int = 0
         var pixelHits: Int = 0
+        var postEventAccess: Bool = false
     }
 
-    /// One posted CGEvent. If the view never sees it, the caller switches to sendEvent.
+    /// Posted CGEvent. `postToPid` aims the event at this process. Nil when it cannot be built.
     private static func postHID(at cgPoint: CGPoint) -> CFTimeInterval? {
         guard let event = CGEvent(
             mouseEventSource: nil,
@@ -547,7 +576,7 @@ enum RenderBench {
             mouseButton: .left
         ) else { return nil }
         let created = CACurrentMediaTime()
-        event.post(tap: .cghidEventTap)
+        CGEventPostToPid(ProcessInfo.processInfo.processIdentifier, event)
         return created
     }
 
@@ -576,6 +605,8 @@ enum RenderBench {
         window.orderFrontRegardless()
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view)
+        let access = CGPreflightPostEventAccess()
+        FileHandle.standardError.write(Data("CGPreflightPostEventAccess \(access)\n".utf8))
         let clock = FrameLink()
         clock.start(window: window)
         let warmup = Date().addingTimeInterval(0.4)
@@ -673,6 +704,7 @@ enum RenderBench {
             sample += 1
         }
         result.synthetic = synthetic
+        result.postEventAccess = access
         result.hertz = clock.hertz
         result.frameGapP99Ms = clock.frameGapP99Ms
         clock.stop()

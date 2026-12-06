@@ -42,3 +42,9 @@ Quadrat.app/Contents/MacOS/Quadrat --perf /some/dir --out perf.json --idle-secon
 ```
 
 `--snapshot` writes the six screens in light and dark. `--perf` scans an in-memory tree of 1.5 million files, scans the given directory, scans `/`, then records idle CPU and frame times.
+
+Hosted CI runners do not grant `CGPreflightPostEventAccess`, so a posted `CGEvent` never reaches the view. The CI report then times `window.sendEvent` and stores those numbers under `e2e_synthetic_dispatch`. That is an in-process dispatch, not an end-to-end mouse measurement. On a Mac that can post events, the real number is:
+
+```bash
+Quadrat.app/Contents/MacOS/Quadrat --measure-hover --out hover.json
+```

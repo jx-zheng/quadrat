@@ -31,7 +31,9 @@ def main() -> None:
         f"{source} delivery p50 {delivery.get('p50', 0):.3f} p99 {delivery.get('p99', 0):.3f} "
         f"commit p50 {layer_commit.get('p50', 0):.3f} p99 {layer_commit.get('p99', 0):.3f} "
         f"present p50 {present.get('p50', 0):.3f} p99 {present.get('p99', 0):.3f} "
-        f"n={present.get('samples', 0)} hz {present.get('displayHz', 0):.1f}"
+        f"n={present.get('samples', 0)} hz {present.get('displayHz', 0):.1f} "
+        f"postEventAccess {report.get('postEventAccess')} "
+        f"pixels {report.get('pixelHits')}/{report.get('pixelChecks')}"
     )
     print(f"zoom p50 {report.get('zoomP50Ms', 0):.3f} ms p99 {report['zoomP99Ms']:.3f} ms n={report['zoomSamples']} spikes {report.get('zoomSpikes', [])}")
     print(f"layout {report['layoutMs']:.3f} ms")
@@ -43,7 +45,9 @@ def main() -> None:
     assert handler["samples"] >= 500
     assert handler["p99"] < 4, "handler p99"
     assert cpu_commit["p99"] < 16, "cpu commit p99"
-    assert present.get("samples", 0) >= 40, "e2e samples"
+    if report.get("postEventAccess") is True:
+        assert source != "synthetic", "CGPreflightPostEventAccess is true but the hover used sendEvent"
+    assert present.get("samples", 0) >= 40, "present samples"
     hz = float(present.get("displayHz") or 0)
     if hz < 20 or hz > 240:
         hz = 60.0

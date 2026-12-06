@@ -878,6 +878,109 @@ final class ReadableTileTests: XCTestCase {
         XCTAssertNil(JumpTargets.walk(store: tree.store, components: ["Users", "you", "NoSuchFolder"]))
     }
 
+    func testAFoldDoesNotHideTheLargestNamedItems() {
+        let tree = MacintoshDemoTree.build()
+        let layout = TreemapLayout.build(
+            store: tree.store, rootID: tree.store.rootID, width: 1211, height: 781,
+            options: .browsing(metric: .allocated, zoomed: false)
+        )
+        let labels = layout.nodes.filter { $0.width > 1 && $0.showsLabel }.map(\.label)
+        for name in ["Atlas", "Ledger", "Satchel", "iPhone 16 Pro"] {
+            XCTAssertTrue(labels.contains { $0.contains(name) }, "\(name) folded away \(labels)")
+        }
+        for index in layout.nodes.indices {
+            let parent = layout.nodes[index]
+            let kids = layout.children(of: index).map { layout.nodes[$0] }.filter { $0.width > 1 && $0.height > 1 }
+            let named = kids.filter { !$0.isRemainder && !TileFold.isFiles($0.id) && !TileFold.isRemainder($0.id) }
+            let parentArea = max(1, parent.width * max(1, parent.height - parent.header))
+            let parentBytes = max(UInt64(1), parent.sizeBytes)
+            for fold in kids where fold.isRemainder || TileFold.isFiles(fold.id) {
+                XCTAssertFalse(fold.label.hasPrefix("1 "), fold.label)
+                let areaShare = fold.width * fold.height / parentArea
+                let byteShare = Double(fold.sizeBytes) / Double(parentBytes)
+                XCTAssertGreaterThan(
+                    areaShare + 0.04, byteShare * 0.5,
+                    "\(fold.label) is a \(Int(fold.width))x\(Int(fold.height)) strip under \(parent.label)"
+                )
+                if let smallest = named.map(\.sizeBytes).min(), fold.height >= 96, fold.width >= 160, areaShare + 0.02 >= byteShare {
+                    XCTAssertLessThanOrEqual(
+                        fold.sizeBytes, smallest,
+                        "\(fold.label) outweighs \(smallest) under \(parent.label)"
+                    )
+                }
+            }
+        }
+    }
+
+    func testRunnerVolumeSlabsShowNamedChildren() {
+        var store = NodeStore()
+        func dir(_ parent: UInt32, _ name: String, _ kind: ContentKind) -> UInt32 {
+            store.addNode(parent: parent, name: name, allocBytes: 0, logicalBytes: 0, kind: kind, flags: .directory)
+        }
+        func file(_ parent: UInt32, _ name: String, _ gb: Double, _ kind: ContentKind) {
+            let bytes = UInt64(gb * 1_000_000_000)
+            _ = store.addNode(parent: parent, name: name, allocBytes: bytes, logicalBytes: bytes, kind: kind, flags: [])
+        }
+        let root = store.addRoot(name: "Macintosh HD", kind: .system)
+        let system = dir(root, "System", .system)
+        let sysLib = dir(system, "Library", .system)
+        let assets = dir(sysLib, "AssetsV2", .system)
+        let runtimes: [(String, String, Double)] = [
+            ("com_apple_MobileAsset_iOSSimulatorRuntime", "iOSSimulatorRuntime_Cryptex.dmg", 48.6),
+            ("com_apple_MobileAsset_xrOSSimulatorRuntime", "xrOSSimulatorRuntime_Cryptex.dmg", 43.7),
+            ("com_apple_MobileAsset_watchOSSimulatorRuntime", "watchOSSimulatorRuntime_Cryptex.dmg", 15.0),
+            ("com_apple_MobileAsset_appleTVOSSimulatorRuntime", "tvOSSimulatorRuntime_Cryptex.dmg", 14.2)
+        ]
+        for (folder, image, gb) in runtimes {
+            let node = dir(assets, folder, .system)
+            file(node, image, gb * 0.6, .system)
+            file(node, "version.plist", gb * 0.25, .system)
+            file(node, "Restore.plist", gb * 0.15, .system)
+        }
+        let users = dir(root, "Users", .developer)
+        let you = dir(users, "you", .developer)
+        let library = dir(you, "Library", .developer)
+        let developer = dir(library, "Developer", .developer)
+        let sim = dir(developer, "CoreSimulator", .developer)
+        let devices = dir(sim, "Devices", .developer)
+        for index in 0..<12 {
+            let uuid = String(format: "%08x-11ee-4f00-9c00-%012x", index, index)
+            let device = dir(devices, uuid, .developer)
+            file(device, "iPhone \(index)", 1.2, .developer)
+        }
+        store.recomputeAll()
+        let layout = TreemapLayout.build(
+            store: store, rootID: root, width: 1440, height: 900,
+            options: .browsing(metric: .allocated, zoomed: false)
+        )
+        assertNoLargeSlab(layout, minimumArea: 8_000)
+        let labels = layout.nodes.filter { $0.width > 1 && $0.showsLabel }.map(\.label)
+        XCTAssertTrue(labels.contains { $0.contains("Cryptex") || $0.contains("iOS") }, "runtime children \(labels)")
+        if let watch = layout.nodes.first(where: { $0.width > 1 && store.name(of: $0.id).contains("watchOS") }) {
+            let drilled = TreemapLayout.build(
+                store: store, rootID: watch.id, width: 1440, height: 900,
+                options: .browsing(metric: .allocated, zoomed: true)
+            )
+            assertNoLargeSlab(drilled, minimumArea: 8_000)
+        }
+    }
+
+    private func assertNoLargeSlab(_ layout: TreemapLayout, minimumArea: Double, file: StaticString = #filePath, line: UInt = #line) {
+        for index in layout.nodes.indices {
+            let node = layout.nodes[index]
+            guard node.depth > 0, node.width > 1, node.height > 1 else { continue }
+            guard node.width * node.height >= minimumArea else { continue }
+            let kids = layout.children(of: index).map { layout.nodes[$0] }.filter { $0.width > 1 && $0.height > 1 }
+            let body = max(1, node.height - node.header)
+            let soleFold = kids.count == 1
+                && (kids[0].isRemainder || TileFold.isFiles(kids[0].id))
+                && kids[0].width * kids[0].height >= node.width * body * 0.6
+            let headerOnly = node.header > 0 && kids.isEmpty
+            XCTAssertFalse(soleFold, "single fold fills \(node.label)", file: file, line: line)
+            XCTAssertFalse(headerOnly, "header only \(node.label)", file: file, line: line)
+        }
+    }
+
     func testChildrenAndFoldsFitInsideTheParent() {
         let trees = [
             MacintoshDemoTree.build().store,
@@ -1063,7 +1166,15 @@ final class ReadableTileTests: XCTestCase {
             boundsWidth: boundsW, boundsHeight: boundsH
         )
         XCTAssertEqual(open.x, 40 + HoverCardLayout.offset, accuracy: 0.1)
+        // Above-right is off the top of the window, so the card flips below the pointer.
         XCTAssertEqual(open.y, 40 + HoverCardLayout.offset, accuracy: 0.1)
+        let above = HoverCardLayout.origin(
+            cursorX: 200, cursorY: 400,
+            tile: HoverCardLayout.Rect(x: 200, y: 430, width: 80, height: 40),
+            boundsWidth: boundsW, boundsHeight: boundsH
+        )
+        XCTAssertEqual(above.x, 200 + HoverCardLayout.offset, accuracy: 0.1)
+        XCTAssertEqual(above.y, 400 - HoverCardLayout.offset - HoverCardLayout.cardHeight, accuracy: 0.1)
     }
 
     func testGroupingStopsAtTwoLevelsAndHashesStayFolded() {
@@ -1074,12 +1185,16 @@ final class ReadableTileTests: XCTestCase {
         )
         let visible = layout.nodes.filter { $0.depth > 0 && $0.width > 1 && $0.height > 1 }
         let named = visible.filter { $0.showsLabel && !$0.label.isEmpty }
+        let rootArea = layout.nodes[layout.root].width * layout.nodes[layout.root].height
         XCTAssertGreaterThanOrEqual(named.count, 12, "named \(named.count) \(named.map(\.label))")
         XCTAssertLessThanOrEqual(named.count, 60, "named \(named.count)")
         for node in visible {
-            XCTAssertLessThanOrEqual(node.depth, 3, node.label)
-            if node.childCount > 0 {
-                XCTAssertLessThanOrEqual(node.depth, 2, "a third group would nest \(node.label)")
+            XCTAssertLessThanOrEqual(node.depth, 4, node.label)
+            if node.childCount > 0, node.depth > 2 {
+                XCTAssertGreaterThanOrEqual(
+                    node.width * node.height / rootArea, 0.08,
+                    "only a slab opens past two groups \(node.label)"
+                )
             }
             XCTAssertFalse(node.label.contains("…") || node.label.contains("..."), node.label)
             XCTAssertFalse(OpaqueName.isHashOrUUID(node.label), node.label)
@@ -1093,7 +1208,6 @@ final class ReadableTileTests: XCTestCase {
         let labels = named.map(\.label)
         XCTAssertTrue(labels.contains { $0.contains("Xcode") }, "big apps stay named \(labels)")
         XCTAssertTrue(labels.contains { $0.contains("AssetsV2") || $0.contains("files") || $0.contains("smaller") }, "assets \(labels)")
-        let rootArea = layout.nodes[layout.root].width * layout.nodes[layout.root].height
         for node in visible where node.header > 0 && node.width * node.height >= rootArea * 0.02 {
             var kids = 0
             if node.childCount > 0 {

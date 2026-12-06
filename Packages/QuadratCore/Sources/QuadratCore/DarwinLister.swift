@@ -485,9 +485,8 @@ public enum CloneProbe {
             }
             guard let probe = BulkDirectoryListing.cloneProbe(path: path), probe.shares else { return }
             store.insertFlags(.mayShareBlocks, on: id)
-            store.privateBytes[id] = probe.privateBytes
-            // A clone's allocated size counts shared blocks. Keep the bytes unique to this file
-            // so a folder of clones is not larger than the blocks it actually adds.
+            // A clone's allocated size counts shared blocks. Store the unique size in the
+            // node itself and do not keep a side table; that table was the root-scan RSS bump.
             if probe.privateBytes < size {
                 store.setAllocatedBytes(id, probe.privateBytes)
             }

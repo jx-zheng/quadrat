@@ -238,35 +238,50 @@ public struct TreemapLayout: Equatable, Sendable {
     }
 
 
-    /// A tile that covers a large part of the map is not left as a blank slab.
-    /// It opens one level of its biggest children even when the depth cap has been reached.
+    /// A big tile shows its largest named children at any depth, when the body
+    /// can hold a label. A header with nothing inside, or a single fold filling
+    /// the body, is opened again.
     private mutating func openLargeLeaves(store: NodeStore) {
         guard nodes.indices.contains(root) else { return }
         let rootArea = max(1, nodes[root].width * nodes[root].height)
-        let cutoff = rootArea * 0.10
-        for index in nodes.indices {
-            let node = nodes[index]
-            guard node.depth > 0, node.depth < 3, node.width > 1, node.height > 1 else { continue }
-            guard node.width * node.height >= cutoff else { continue }
-            guard !node.isRemainder, !TileFold.isRemainder(node.id), !TileFold.isFiles(node.id) else { continue }
-            if BundleLeaf.isLeaf(store.name(of: node.id)) { continue }
-            var visibleKids = 0
-            if node.childCount > 0 {
-                let start = node.childStart
-                let end = start + node.childCount
-                if start >= 0, end <= childIndex.count {
-                    for slot in start..<end {
-                        let child = childIndex[slot]
-                        if nodes.indices.contains(child), nodes[child].width > 1, nodes[child].height > 1 {
-                            visibleKids += 1
+        for _ in 0..<4 {
+            var opened = false
+            for index in nodes.indices {
+                let node = nodes[index]
+                guard node.depth > 0, node.width > 1, node.height > 1 else { continue }
+                let share = node.width * node.height / rootArea
+                // Past two grouping levels, only a slab (a runtime-sized tile) opens.
+                let bigEnough = node.depth < 3 ? share >= 0.04 : share >= 0.08
+                guard bigEnough else { continue }
+                guard !node.isRemainder, !TileFold.isRemainder(node.id), !TileFold.isFiles(node.id) else { continue }
+                if BundleLeaf.isLeaf(store.name(of: node.id)) { continue }
+                guard store.isDirectory(node.id) else { continue }
+                let hasChild = Int(node.id) < store.firstChild.count && store.firstChild[Int(node.id)] != 0
+                guard hasChild else { continue }
+                var visible: [Int] = []
+                if node.childCount > 0 {
+                    let start = node.childStart
+                    let end = start + node.childCount
+                    if start >= 0, end <= childIndex.count {
+                        for slot in start..<end {
+                            let child = childIndex[slot]
+                            if nodes.indices.contains(child), nodes[child].width > 1, nodes[child].height > 1 {
+                                visible.append(child)
+                            }
                         }
                     }
                 }
-            }
-            guard visibleKids == 0 else { continue }
-            guard store.isDirectory(node.id) else { continue }
-            let hasChild = Int(node.id) < store.firstChild.count && store.firstChild[Int(node.id)] != 0
-            guard hasChild else { continue }
+                let body = max(1, node.height - node.header)
+                let soleFold = visible.count == 1 && (nodes[visible[0]].isRemainder || TileFold.isFiles(nodes[visible[0]].id))
+                    && nodes[visible[0]].width * nodes[visible[0]].height >= node.width * body * 0.6
+                guard visible.isEmpty || soleFold else { continue }
+                if soleFold {
+                    let child = visible[0]
+                    nodes[child].width = 0
+                    nodes[child].height = 0
+                    nodes[child].showsLabel = false
+                    nodes[index].childCount = 0
+                }
             var label = nodes[index].label
             var header = headerHeight(for: label, bytes: node.sizeBytes, width: node.width, height: node.height)
             if header == 0 {
@@ -276,11 +291,15 @@ public struct TreemapLayout: Equatable, Sendable {
             guard header > 0 else { continue }
             nodes[index].label = label
             nodes[index].header = header
-            _ = installChildren(
+            if installChildren(
                 store: store, index: index, parent: node.id,
                 x: node.x, y: node.y, width: node.width, height: node.height,
                 depth: node.depth, header: header
-            )
+            ) {
+                opened = true
+            }
+            }
+            if !opened { break }
         }
     }
 
@@ -818,7 +837,7 @@ public struct TreemapLayout: Equatable, Sendable {
                 shelve(cand.id, cand.weight, directory: false)
             }
         }
-        let opened = surfaceWrappers(
+        var opened = surfaceWrappers(
             store: store,
             named: named,
             keep: keep,
@@ -826,6 +845,24 @@ public struct TreemapLayout: Equatable, Sendable {
             foldBytes: &dirTailBytes,
             folded: &foldedDirs
         )
+        // The tail may only be the small part. Pull any folded item that is at least
+        // as large as the smallest named sibling back out, until the tail is smaller
+        // than that sibling or there is no room for another name.
+        func pull(_ pool: inout [Squarify.Item], bytes: inout Double, count: inout Int) {
+            pool.sort { $0.weight > $1.weight }
+            var guardrail = 0
+            while guardrail < 8, opened.count < keep + 8 {
+                guardrail += 1
+                let smallest = opened.map(\.weight).min() ?? 0
+                guard bytes > smallest + 1, let next = pool.first, next.weight + 1 >= smallest else { return }
+                pool.removeFirst()
+                opened.append(next)
+                bytes = max(0, bytes - next.weight)
+                count = max(0, count - 1)
+            }
+        }
+        pull(&foldedDirs, bytes: &dirTailBytes, count: &dirTailCount)
+        pull(&foldedFiles, bytes: &fileTailBytes, count: &fileTailCount)
         return Packed(
             named: opened,
             filesCount: fileTailCount,
@@ -936,7 +973,7 @@ public struct TreemapLayout: Equatable, Sendable {
         while child != 0, Int(child) < store.nextSibling.count, seen < cap {
             let next = store.nextSibling[Int(child)]
             seen += 1
-            if !store.flags(child).contains(.trashed), !store.flags(child).contains(.opaqueName) {
+            if !store.flags(child).contains(.trashed) {
                 let weight = Double(store.bytes(child, options.metric))
                 if weight > 0 { kids.append((child, weight)) }
             }
@@ -994,13 +1031,13 @@ public struct TreemapLayout: Equatable, Sendable {
                 return labelFits(name: name, bytes: UInt64(max(0, filesBytes.rounded())), width: box.width, height: box.height, header: 0)
             }
             let chain = ChainCollapse.resolve(store: store, start: box.id, metric: options.metric)
-            let leaf = store.name(of: chain.leaf)
             let bytes = store.bytes(chain.leaf, options.metric)
             let tooSmall = box.width + 0.5 < options.minTileWidth || box.height + 0.5 < options.minTileHeight
+            let readable = Self.readableLeaf(store: store, leaf: chain.leaf, chain: chain, metric: options.metric)
             let titleFits = !chain.title.isEmpty && labelFits(
                 name: chain.title, bytes: bytes, width: box.width, height: box.height, header: 0
             )
-            let name = titleFits ? chain.title : leaf
+            let name = titleFits ? chain.title : readable
             return !tooSmall && labelFits(name: name, bytes: bytes, width: box.width, height: box.height, header: 0)
         }
         // Keep the largest prefix whose labels fit, so a crowded folder shows as many
@@ -1087,6 +1124,19 @@ public struct TreemapLayout: Equatable, Sendable {
                 }
                 let candidates = layouts(promoted, leftCount: leftCount, leftBytes: leftBytes)
                 if let laid = candidates.first(where: { boxes.count - 1 + $0.count <= maxBoxes && $0.allSatisfy(fits) }) {
+                    let smallestKept = promoted.map(\.weight).min() ?? 0
+                    let leftover = laid.first { $0.id == aggregateID }
+                    let area = max(1, box.width * box.height)
+                    let leftoverShare = (leftover?.width ?? 0) * (leftover?.height ?? 0) / area
+                    let byteShare = totalBytes > 0 ? leftBytes / totalBytes : 0
+                    let hidesTheTail = leftBytes > smallestKept + 1
+                        && leftover != nil
+                        && byteShare > leftoverShare * 1.5
+                        && byteShare > 0.2
+                    if hidesTheTail {
+                        (filesCount, filesBytes, foldCount, foldBytes) = saved
+                        continue
+                    }
                     boxes.removeAll { $0.id == aggregateID }
                     boxes.append(contentsOf: laid)
                     return
@@ -1126,10 +1176,155 @@ public struct TreemapLayout: Equatable, Sendable {
                 return options
             }
         }
+        func peelHeavyTail(_ aggregateID: UInt32, shelved: inout [Squarify.Item], files: Bool) {
+            shelved.sort { $0.weight > $1.weight }
+            var guardrail = 0
+            while guardrail < 8 {
+                guardrail += 1
+                let tail = files ? filesBytes : foldBytes
+                let smallest = named.map(\.weight).min() ?? 0
+                guard tail > smallest + 1, let next = shelved.first, boxes.count < maxBoxes else { return }
+                guard let box = boxes.first(where: { $0.id == aggregateID }),
+                      box.width >= options.minTileWidth, box.height >= options.minTileHeight else {
+                    return
+                }
+                let countNow = files ? filesCount : foldCount
+                if countNow == 2, shelved.count >= 2 {
+                    let last = shelved[1]
+                    let lastChain = ChainCollapse.resolve(store: store, start: last.id, metric: options.metric)
+                    let lastName = Self.readableLeaf(store: store, leaf: lastChain.leaf, chain: lastChain, metric: options.metric)
+                    let lastBytes = store.bytes(lastChain.leaf, options.metric)
+                    let pair = pairBoxes(box, first: next.id, second: last.id)
+                    let saved = (filesCount, filesBytes, foldCount, foldBytes, boxes)
+                    if files {
+                        filesCount = 0
+                        filesBytes = 0
+                    } else {
+                        foldCount = 0
+                        foldBytes = 0
+                    }
+                    if pair.count == 2, pair.allSatisfy(fits),
+                       labelFits(name: lastName, bytes: lastBytes, width: pair[1].width, height: pair[1].height, header: 0) {
+                        boxes.removeAll { $0.id == aggregateID }
+                        boxes.append(contentsOf: pair)
+                        named.append(contentsOf: [next, last])
+                        shelved.removeAll()
+                        return
+                    }
+                    (filesCount, filesBytes, foldCount, foldBytes, boxes) = saved
+                }
+                let chain = ChainCollapse.resolve(store: store, start: next.id, metric: options.metric)
+                let readable = Self.readableLeaf(store: store, leaf: chain.leaf, chain: chain, metric: options.metric)
+                let bytes = store.bytes(chain.leaf, options.metric)
+                let share = next.weight / max(tail, 1)
+                let vertical = box.height >= box.width
+                // A band thinner than the item's bytes squeezes the tail into a strip that
+                // still reads as the large fold. Only peel when the fair share can hold a label.
+                let fairH = box.height * share
+                let fairW = box.width * share
+                if vertical {
+                    guard fairH + 0.5 >= options.minTileHeight else { return }
+                } else {
+                    guard fairW + 0.5 >= options.minTileWidth else { return }
+                }
+                let sliceH = vertical
+                    ? min(box.height - options.minTileHeight - options.gap, max(options.minTileHeight, fairH))
+                    : box.height
+                let sliceW = vertical
+                    ? box.width
+                    : min(box.width - options.minTileWidth - options.gap, max(options.minTileWidth, fairW))
+                guard sliceW + 0.5 >= options.minTileWidth, sliceH + 0.5 >= options.minTileHeight else { return }
+                guard labelFits(name: readable, bytes: bytes, width: sliceW, height: sliceH, header: 0) else { return }
+                let leftBytes = max(0, tail - next.weight)
+                let leftCount = (files ? filesCount : foldCount) - 1
+                // One leftover item would be labelled "1 smaller". Name it as well when it fits.
+                if leftCount == 1, let last = shelved.dropFirst().first {
+                    let lastChain = ChainCollapse.resolve(store: store, start: last.id, metric: options.metric)
+                    let lastName = Self.readableLeaf(store: store, leaf: lastChain.leaf, chain: lastChain, metric: options.metric)
+                    let lastBytes = store.bytes(lastChain.leaf, options.metric)
+                    let pair = pairBoxes(box, first: next.id, second: last.id)
+                    let saved = (filesCount, filesBytes, foldCount, foldBytes, boxes)
+                    if files {
+                        filesCount = 0
+                        filesBytes = 0
+                    } else {
+                        foldCount = 0
+                        foldBytes = 0
+                    }
+                    if pair.count == 2, pair.allSatisfy(fits),
+                       labelFits(name: lastName, bytes: lastBytes, width: pair[1].width, height: pair[1].height, header: 0) {
+                        boxes.removeAll { $0.id == aggregateID }
+                        boxes.append(contentsOf: pair)
+                        named.append(next)
+                        named.append(last)
+                        shelved.removeAll()
+                        return
+                    }
+                    (filesCount, filesBytes, foldCount, foldBytes, boxes) = saved
+                    return
+                }
+                let saved = (filesCount, filesBytes, foldCount, foldBytes, boxes)
+                if files {
+                    filesCount = max(0, leftCount)
+                    filesBytes = leftBytes
+                } else {
+                    foldCount = max(0, leftCount)
+                    foldBytes = leftBytes
+                }
+                var replacement: [LayoutBox] = [
+                    LayoutBox(id: next.id, x: box.x, y: box.y, width: sliceW, height: sliceH)
+                ]
+                if vertical {
+                    let restY = box.y + sliceH + options.gap
+                    let restH = box.y + box.height - restY
+                    if leftCount > 0, leftBytes > 0, restH >= options.minTileHeight {
+                        replacement.append(LayoutBox(id: aggregateID, x: box.x, y: restY, width: box.width, height: restH))
+                    }
+                } else {
+                    let restX = box.x + sliceW + options.gap
+                    let restW = box.x + box.width - restX
+                    if leftCount > 0, leftBytes > 0, restW >= options.minTileWidth {
+                        replacement.append(LayoutBox(id: aggregateID, x: restX, y: box.y, width: restW, height: box.height))
+                    }
+                }
+                if replacement.allSatisfy(fits) {
+                    boxes.removeAll { $0.id == aggregateID }
+                    boxes.append(contentsOf: replacement)
+                    named.append(next)
+                    shelved.removeFirst()
+                    continue
+                }
+                (filesCount, filesBytes, foldCount, foldBytes, boxes) = saved
+                return
+            }
+        }
+        func pairBoxes(_ box: LayoutBox, first: UInt32, second: UInt32) -> [LayoutBox] {
+            let gap = options.gap
+            if box.height >= box.width {
+                let each = (box.height - gap) / 2
+                guard each >= options.minTileHeight else { return [] }
+                return [
+                    LayoutBox(id: first, x: box.x, y: box.y, width: box.width, height: each),
+                    LayoutBox(id: second, x: box.x, y: box.y + each + gap, width: box.width, height: each)
+                ]
+            }
+            let each = (box.width - gap) / 2
+            guard each >= options.minTileWidth else { return [] }
+            return [
+                LayoutBox(id: first, x: box.x, y: box.y, width: each, height: box.height),
+                LayoutBox(id: second, x: box.x + each + gap, y: box.y, width: each, height: box.height)
+            ]
+        }
         carve(TileFold.remainderID(parent: parent), shelved: shelvedDirs, files: false)
         carve(TileFold.filesID(parent: parent), shelved: shelvedFiles, files: true)
+        // A fold that still outweighs the smallest named sibling is hiding something
+        // large enough to label. Peel those items off until the tail is the small part.
+        peelHeavyTail(TileFold.remainderID(parent: parent), shelved: &shelvedDirs, files: false)
+        peelHeavyTail(TileFold.filesID(parent: parent), shelved: &shelvedFiles, files: true)
         if boxes.allSatisfy(fits) {
-            return Covered(boxes: boxes, foldCount: foldCount, foldBytes: foldBytes, filesCount: filesCount, filesBytes: filesBytes)
+            var seen: Set<UInt32> = []
+            let unique = boxes.filter { seen.insert($0.id).inserted }
+            return Covered(boxes: unique, foldCount: foldCount, foldBytes: foldBytes, filesCount: filesCount, filesBytes: filesBytes)
         }
         // A single child keeps its own name. "1 smaller items" is not a label.
         if ranked.count == 1, foldCount == 0, filesCount == 0 {

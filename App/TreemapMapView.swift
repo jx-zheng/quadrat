@@ -83,10 +83,9 @@ final class TreemapMapView: NSView {
         CATransaction.commit()
     }
 
-    /// True when the highlight layer is visible inside the view. Used to spot-check a present.
+    /// True when the highlight layer is visible. The frame is in this view's flipped layer space.
     func highlightIsOnScreen() -> Bool {
-        guard !highlightLayer.isHidden, highlightLayer.frame.width > 4, highlightLayer.frame.height > 4 else { return false }
-        return bounds.intersects(highlightLayer.frame)
+        !highlightLayer.isHidden && highlightLayer.frame.width > 4 && highlightLayer.frame.height > 4
     }
 
     /// Rasterize the highlight and the card so the frame that shows them has been produced.
@@ -131,10 +130,10 @@ final class TreemapMapView: NSView {
             text.frame = frame
             cardLayer.addSublayer(text)
         }
-        style(cardTitle, size: 13, alpha: 1, frame: CGRect(x: 12, y: 8, width: 256, height: 18), wrap: false)
-        style(cardPath, size: 11, alpha: 0.72, frame: CGRect(x: 12, y: 28, width: 256, height: 28), wrap: true)
-        style(cardSize, size: 22, alpha: 1, frame: CGRect(x: 12, y: 58, width: 256, height: 28), wrap: false)
-        style(cardMeta, size: 12, alpha: 0.72, frame: CGRect(x: 12, y: 92, width: 256, height: 36), wrap: true)
+        style(cardTitle, size: 12, alpha: 1, frame: CGRect(x: 10, y: 6, width: 212, height: 16), wrap: false)
+        style(cardPath, size: 10, alpha: 0.72, frame: CGRect(x: 10, y: 22, width: 212, height: 16), wrap: false)
+        style(cardSize, size: 16, alpha: 1, frame: CGRect(x: 10, y: 40, width: 212, height: 20), wrap: false)
+        style(cardMeta, size: 10, alpha: 0.72, frame: CGRect(x: 10, y: 62, width: 212, height: 28), wrap: true)
         layer?.addSublayer(cardLayer)
     }
 

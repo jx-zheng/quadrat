@@ -225,6 +225,48 @@ enum SnapshotRunner {
             exit(1)
         }
         requireLabels(model.picture, context: URL(fileURLWithPath: path).lastPathComponent)
+        if path.contains("volume") {
+            requireNoLargeSlabs(model, context: URL(fileURLWithPath: path).lastPathComponent)
+        }
+    }
+
+    /// A tile above this area that is only a header, or one fold filling its body, is a blank slab.
+    private static func requireNoLargeSlabs(_ model: AppModel, context: String) {
+        let layout = model.picture.layout
+        guard layout.nodes.indices.contains(layout.root) else { return }
+        let minimumArea = 8_000.0
+        for index in layout.nodes.indices {
+            let node = layout.nodes[index]
+            guard node.depth > 0, node.width > 1, node.height > 1 else { continue }
+            guard node.width * node.height >= minimumArea else { continue }
+            var kids: [TreemapNode] = []
+            if node.childCount > 0 {
+                let end = node.childStart + node.childCount
+                if node.childStart >= 0, end <= layout.childIndex.count {
+                    for slot in node.childStart..<end {
+                        let child = layout.childIndex[slot]
+                        if layout.nodes.indices.contains(child) {
+                            let tile = layout.nodes[child]
+                            if tile.width > 1, tile.height > 1 { kids.append(tile) }
+                        }
+                    }
+                }
+            }
+            let body = max(1, node.height - node.header)
+            let soleFold = kids.count == 1
+                && (kids[0].isRemainder || TileFold.isFiles(kids[0].id))
+                && kids[0].width * kids[0].height >= node.width * body * 0.6
+            let headerOnly = node.header > 0 && kids.isEmpty
+                && model.store.isDirectory(node.id)
+                && Int(node.id) < model.store.firstChild.count
+                && model.store.firstChild[Int(node.id)] != 0
+            if soleFold || headerOnly {
+                let why = soleFold ? "single fold" : "header only"
+                FileHandle.standardError.write(Data("slab \(why) \(node.label) \(Int(node.width))x\(Int(node.height)) in \(context)\n".utf8))
+                exit(1)
+            }
+        }
+        FileHandle.standardError.write(Data("slabs 0 in \(context)\n".utf8))
     }
 
     /// Screen 4's title, sidebar, and footer are one used figure, and the percent is used/capacity.

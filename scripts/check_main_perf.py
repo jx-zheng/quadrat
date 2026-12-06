@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Gates for the main --perf report: disk scan, and the real hover path."""
+"""Gates for the main --perf report: disk scan, and the hover present measurement.
+
+`source` is `cg` when a posted CGEvent reached the view, and `synthetic` when the
+runner fell back to window.sendEvent. The synthetic path is not end-to-end.
+"""
 from __future__ import annotations
 
 import json
@@ -47,6 +51,8 @@ def main() -> None:
         f"commit p50 {layer_commit.get('p50', 0):.3f} p99 {layer_commit.get('p99', 0):.3f} "
         f"present p50 {present.get('p50', 0):.3f} p99 {present.get('p99', 0):.3f} "
         f"hz {present.get('displayHz', 0):.1f} "
+        f"postEventAccess {frames.get('postEventAccess')} "
+        f"pixels {frames.get('pixelHits')}/{frames.get('pixelChecks')} "
         f"scale {frames['backingScale']} draws {frames['hoverDrawCount']}"
     )
     assert peak < 100 * 1024 * 1024, "root footprint is over 100 MB"
@@ -55,7 +61,9 @@ def main() -> None:
     assert handler["samples"] >= 500
     assert handler["p99"] < 4, "handler p99"
     assert cpu_commit["p99"] < 16, "cpu commit p99"
-    assert present.get("samples", 0) >= 40, "e2e samples"
+    if frames.get("postEventAccess") is True:
+        assert source != "synthetic", "CGPreflightPostEventAccess is true but the hover used sendEvent"
+    assert present.get("samples", 0) >= 40, "present samples"
     frame = frame_ms(present)
     assert present["p50"] <= frame + 5, "e2e present p50"
     assert present["p99"] <= 2 * frame + 0.05, "e2e present p99"

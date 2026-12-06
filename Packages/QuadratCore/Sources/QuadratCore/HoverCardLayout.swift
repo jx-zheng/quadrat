@@ -2,10 +2,10 @@ import Foundation
 
 /// Where the hover card sits relative to the cursor and the highlighted tile.
 public enum HoverCardLayout {
-    public static let offset: Double = 16
+    public static let offset: Double = 12
     public static let padding: Double = 8
-    public static let cardWidth: Double = 280
-    public static let cardHeight: Double = 140
+    public static let cardWidth: Double = 232
+    public static let cardHeight: Double = 96
 
     public struct Rect: Equatable, Sendable {
         public var x: Double
@@ -37,8 +37,8 @@ public enum HoverCardLayout {
         }
     }
 
-    /// Top-left of the card. Prefers 16 pt below-right of the cursor, flips at the
-    /// window edge, and does not cover the hovered tile when any on-screen spot is free.
+    /// Top-left of the card. Prefers just above-right of the cursor, flips at the
+    /// window edge, and stays off the hovered tile.
     public static func origin(
         cursorX: Double,
         cursorY: Double,
@@ -62,12 +62,12 @@ public enum HoverCardLayout {
             return (x, y)
         }
 
-        // Below-right of the pointer, then flip the axis that would leave the window.
+        // Above-right of the pointer, then flip the axis that would leave the window.
         let raw: [(Double, Double)] = [
-            (cursorX + offset, cursorY + offset),
-            (cursorX - offset - cardWidth, cursorY + offset),
             (cursorX + offset, cursorY - offset - cardHeight),
-            (cursorX - offset - cardWidth, cursorY - offset - cardHeight)
+            (cursorX - offset - cardWidth, cursorY - offset - cardHeight),
+            (cursorX + offset, cursorY + offset),
+            (cursorX - offset - cardWidth, cursorY + offset)
         ]
         for candidate in raw {
             if let placed = accept(candidate.0, candidate.1) { return placed }
@@ -101,10 +101,10 @@ public enum HoverCardLayout {
             if let placed = accept(x, y) { return placed }
         }
 
-        // Any in-window slot that misses the tile. Prefer the point closest to below-right of the cursor.
+        // A nearby slot that misses the tile. Prefer the point closest to above-right of the cursor.
         if limitX >= padding, limitY >= padding {
             let preferredX = cursorX + offset
-            let preferredY = cursorY + offset
+            let preferredY = cursorY - offset - cardHeight
             var best: (Double, Double, Double)?
             let steps = 16
             for row in 0...steps {
