@@ -298,11 +298,11 @@ public struct TreemapLayout: Equatable, Sendable {
                 // which is what made a wide zoom pay for every large directory.
                 var direct = 0
                 var cursor = store.firstChild[Int(node.id)]
-                while cursor != 0, direct <= 80, Int(cursor) < store.nextSibling.count {
+                while cursor != 0, direct <= 16, Int(cursor) < store.nextSibling.count {
                     direct += 1
                     cursor = store.nextSibling[Int(cursor)]
                 }
-                if direct > 80 { continue }
+                if direct > 16 { continue }
                 if soleFold {
                     let child = visible[0]
                     nodes[child].width = 0
@@ -1445,7 +1445,8 @@ public struct TreemapLayout: Equatable, Sendable {
         var promotions = 0
         // A wide folder's tail is hundreds of entries. Naming them is the demo
         // Library case, not a zoom of the messy fixture, and the search is expensive.
-        let shortTail = shelvedDirs.count + shelvedFiles.count <= 40
+        let parentItems = Int(parent) < store.itemCount.count ? Int(store.itemCount[Int(parent)]) : 0
+        let shortTail = shelvedDirs.count + shelvedFiles.count <= 40 && parentItems <= 2_000
         let alreadyShown = Set(boxes.map(\.id))
         shelvedFiles.removeAll { alreadyShown.contains($0.id) }
         shelvedDirs.removeAll { alreadyShown.contains($0.id) }
