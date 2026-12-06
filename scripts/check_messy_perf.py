@@ -47,6 +47,10 @@ def main() -> None:
     assert cpu_commit["p99"] < 16, "cpu commit p99"
     if report.get("postEventAccess") is True:
         assert source != "synthetic", "CGPreflightPostEventAccess is true but the hover used sendEvent"
+    if source == "cg":
+        checks = int(report.get("pixelChecks") or 0)
+        hits = int(report.get("pixelHits") or 0)
+        assert checks >= 1 and hits == checks, f"highlight pixels {hits}/{checks}"
     assert present.get("samples", 0) >= 40, "present samples"
     hz = float(present.get("displayHz") or 0)
     if hz < 20 or hz > 240:

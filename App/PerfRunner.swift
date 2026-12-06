@@ -352,7 +352,7 @@ enum RenderBench {
                 commit_ms is the time from that same CGEvent creation to CATransaction.flush returning after the hover layers were updated. \
                 present_ms is the time from CGEvent creation to the CADisplayLink targetTimestamp of the callback that just fired, when the commit finishes before that vsync. The event is posted immediately after that callback. If the commit misses the vsync, present_ms is the following targetTimestamp. \
                 displayHz is the median gap between successive targetTimestamps. \
-                When the posted CGEvent does not reach the view, delivery_ms, commit_ms, and present_ms are omitted. The same three timings taken with window.sendEvent are reported under e2e_synthetic_dispatch. That block is an in-process dispatch, not an end-to-end mouse measurement. postEventAccess is CGPreflightPostEventAccess. Run Quadrat --measure-hover on a Mac that can post events for the real number.
+                The cursor is moved onto the window and a CGEvent mouse-moved is posted to this process and to the HID tap. The view is not handed an NSEvent on that path. When CGPreflightPostEventAccess is false, the same timings taken with window.sendEvent are reported under e2e_synthetic_dispatch. That block is an in-process dispatch, not an end-to-end mouse measurement. Run Quadrat --measure-hover on a Mac for the same report.
                 """
             ]
             if e2eSamples > 0 {
@@ -524,6 +524,10 @@ enum RenderBench {
             }
         }
         let zoomSpikeTimes = spikes
+        // Zoom replaced the picture the sample points were chosen for. Put that picture
+        // back so a delivered move lands on a tile and the highlight is on screen.
+        view.show(picture: model, scheme: .light)
+        CATransaction.flush()
         let presented = hoverSamples >= 200 ? measurePresented(view: view, window: window, points: points, samples: 80) : Presented()
         window.orderOut(nil)
         return Result(
@@ -567,16 +571,21 @@ enum RenderBench {
         var postEventAccess: Bool = false
     }
 
-    /// Posted CGEvent. `postToPid` aims the event at this process. Nil when it cannot be built.
+    /// Move the cursor onto the window and post a mouse-moved event at this process.
+    /// The view is not handed an NSEvent. Nil when the event cannot be built.
     private static func postHID(at cgPoint: CGPoint) -> CFTimeInterval? {
+        let source = CGEventSource(stateID: .combinedSessionState)
+        source?.localEventsSuppressionInterval = 0
+        CGWarpMouseCursorPosition(cgPoint)
         guard let event = CGEvent(
-            mouseEventSource: nil,
+            mouseEventSource: source,
             mouseType: .mouseMoved,
             mouseCursorPosition: cgPoint,
             mouseButton: .left
         ) else { return nil }
         let created = CACurrentMediaTime()
         event.postToPid(ProcessInfo.processInfo.processIdentifier)
+        event.post(tap: .cghidEventTap)
         return created
     }
 
@@ -605,6 +614,7 @@ enum RenderBench {
         window.orderFrontRegardless()
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view)
+        NSApp.activate(ignoringOtherApps: true)
         let access = CGPreflightPostEventAccess()
         FileHandle.standardError.write(Data("CGPreflightPostEventAccess \(access)\n".utf8))
         let clock = FrameLink()
@@ -694,11 +704,14 @@ enum RenderBench {
                 continue
             }
             misses += 1
-            if misses >= 3, result.present.isEmpty {
+            // A runner that cannot post events is measured with sendEvent and labelled
+            // e2e_synthetic_dispatch. When posting is allowed, a miss stays a miss.
+            if misses >= 3, result.present.isEmpty, !access {
                 synthetic = true
                 result.synthetic = true
                 sample = 0
                 misses = 0
+                FileHandle.standardError.write(Data("hover delivery fell back to sendEvent\n".utf8))
                 continue
             }
             sample += 1
