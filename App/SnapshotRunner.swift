@@ -240,8 +240,14 @@ enum SnapshotRunner {
             let area = tile.width * tile.height
             guard area >= minimumArea else { continue }
             guard model.store.isDirectory(tile.id) else { continue }
+            if BundleLeaf.isLeaf(tile.name) || BundleLeaf.isLeaf(model.store.name(of: tile.id)) { continue }
             let hasChild = Int(tile.id) < model.store.firstChild.count && model.store.firstChild[Int(tile.id)] != 0
             guard hasChild else { continue }
+            // A file-sized tile that carries its own name is the content. A slab is a
+            // large body with no name of its own and no labelled child inside it, which
+            // is how a collapsed chain ("Caches / dyld / 24H232") still reads.
+            let namedTile = tile.showsLabel && !tile.name.isEmpty && !tile.name.contains(" / ")
+            if namedTile { continue }
             let bodyTop = tile.y + max(0, tile.header)
             let labelledInside = tiles.contains { other in
                 other.id != tile.id

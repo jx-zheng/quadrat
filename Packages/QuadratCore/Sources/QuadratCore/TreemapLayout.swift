@@ -298,11 +298,11 @@ public struct TreemapLayout: Equatable, Sendable {
                 // which is what made a wide zoom pay for every large directory.
                 var direct = 0
                 var cursor = store.firstChild[Int(node.id)]
-                while cursor != 0, direct <= 32, Int(cursor) < store.nextSibling.count {
+                while cursor != 0, direct <= 80, Int(cursor) < store.nextSibling.count {
                     direct += 1
                     cursor = store.nextSibling[Int(cursor)]
                 }
-                if direct > 32 { continue }
+                if direct > 80 { continue }
                 if soleFold {
                     let child = visible[0]
                     nodes[child].width = 0
