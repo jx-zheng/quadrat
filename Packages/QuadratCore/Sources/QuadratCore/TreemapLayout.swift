@@ -821,19 +821,8 @@ public struct TreemapLayout: Equatable, Sendable {
         var foldedDirs: [Squarify.Item] = []
         var foldedFiles: [Squarify.Item] = []
         func shelve(_ child: UInt32, _ weight: Double, directory: Bool) {
+            if store.flags(child).contains(.opaqueName) { return }
             let item = Squarify.Item(id: child, weight: weight)
-            if store.flags(child).contains(.opaqueName) {
-                // Keep only the largest opaque directories. A simulator's devices can then
-                // be named. A 50k hash folder does not retain every id.
-                guard directory else { return }
-                if foldedDirs.count < 24 {
-                    foldedDirs.append(item)
-                } else if let slot = foldedDirs.indices.min(by: { foldedDirs[$0].weight < foldedDirs[$1].weight }),
-                          foldedDirs[slot].weight < weight {
-                    foldedDirs[slot] = item
-                }
-                return
-            }
             if directory { foldedDirs.append(item) } else { foldedFiles.append(item) }
         }
         store.forEachChild(id) { child in
@@ -1424,10 +1413,7 @@ public struct TreemapLayout: Equatable, Sendable {
         // A wide folder's tail is hundreds of entries. Naming them is the demo
         // Library case, not a zoom of the messy fixture, and the search is expensive.
         let parentItems = Int(parent) < store.itemCount.count ? Int(store.itemCount[Int(parent)]) : 0
-        let shelvedCount = shelvedDirs.count + shelvedFiles.count
-        // A simulator folder can sit on a deep tree and still have only a few dozen
-        // direct entries worth naming. A 50k hash folder shelves far more than that.
-        let shortTail = shelvedCount <= 80 && (parentItems <= 2_000 || shelvedCount <= 30)
+        let shortTail = shelvedDirs.count + shelvedFiles.count <= 80 && parentItems <= 2_000
         let alreadyShown = Set(boxes.map(\.id))
         shelvedFiles.removeAll { alreadyShown.contains($0.id) }
         shelvedDirs.removeAll { alreadyShown.contains($0.id) }
