@@ -315,6 +315,47 @@ public struct TreemapLayout: Equatable, Sendable {
             }
             if !opened { break }
         }
+        dropSoleFoldsOnLargeTiles(store: store)
+    }
+
+    /// A large tile that is still one fold has no child name that fits. Draw the folder
+    /// name on the tile itself instead of a header over a blank fold.
+    private mutating func dropSoleFoldsOnLargeTiles(store: NodeStore) {
+        for index in nodes.indices {
+            let node = nodes[index]
+            guard node.depth > 0, node.width > 1, node.height > 1 else { continue }
+            guard node.width * node.height >= 8_000 else { continue }
+            guard node.childCount > 0 else { continue }
+            let start = node.childStart
+            let end = start + node.childCount
+            guard start >= 0, end <= childIndex.count else { continue }
+            var visible: [Int] = []
+            for slot in start..<end {
+                let child = childIndex[slot]
+                if nodes.indices.contains(child), nodes[child].width > 1, nodes[child].height > 1 {
+                    visible.append(child)
+                }
+            }
+            let body = max(1, node.height - node.header)
+            let soleFold = visible.count == 1
+                && (nodes[visible[0]].isRemainder || TileFold.isFiles(nodes[visible[0]].id))
+                && nodes[visible[0]].width * nodes[visible[0]].height >= node.width * body * 0.6
+            guard soleFold else { continue }
+            let child = visible[0]
+            nodes[child].width = 0
+            nodes[child].height = 0
+            nodes[child].showsLabel = false
+            nodes[index].childCount = 0
+            nodes[index].header = 0
+            let candidates = [node.label, node.headerTitle, store.name(of: node.id)]
+            for name in candidates where !name.isEmpty && !OpaqueName.isHashOrUUID(name) {
+                if labelFits(name: name, bytes: node.sizeBytes, width: node.width, height: node.height, header: 0) {
+                    nodes[index].label = name
+                    nodes[index].showsLabel = true
+                    break
+                }
+            }
+        }
     }
 
     /// A visible tile must draw a full name and size. Try a shorter name or drop the
