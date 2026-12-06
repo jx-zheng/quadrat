@@ -710,13 +710,136 @@ public struct TreemapLayout: Equatable, Sendable {
                 fileTailBytes += cand.weight
             }
         }
-        return Packed(
+        let opened = surfaceWrappers(
+            store: store,
             named: named,
+            keep: keep,
+            foldCount: &dirTailCount,
+            foldBytes: &dirTailBytes
+        )
+        return Packed(
+            named: opened,
             filesCount: fileTailCount,
             filesBytes: fileTailBytes,
             foldCount: dirTailCount,
             foldBytes: dirTailBytes
         )
+    }
+
+    private static let wrapperNames: Set<String> = [
+        "developer", "xcode", "deriveddata", "coresimulator", "devices", "ios devicesupport"
+    ]
+
+    /// A folder that only exists to hold several large children (Developer → Xcode →
+    /// DerivedData) is drawn as those children, so the map is not one empty-looking slab.
+    /// Wide directories are left whole; walking them would miss the zoom budget.
+    private func surfaceWrappers(
+        store: NodeStore,
+        named: [Squarify.Item],
+        keep: Int,
+        foldCount: inout Int,
+        foldBytes: inout Double
+    ) -> [Squarify.Item] {
+        var plain: [Squarify.Item] = []
+        var wrappers: [Squarify.Item] = []
+        for item in named {
+            if Self.wrapperNames.contains(store.name(of: item.id).lowercased()) {
+                wrappers.append(item)
+            } else {
+                plain.append(item)
+            }
+        }
+        var opened = Array(plain.prefix(keep))
+        let room = keep - opened.count
+        guard room > 0 else { return opened }
+        var surfaced: [Squarify.Item] = []
+        for item in wrappers {
+            var batch: [Squarify.Item] = []
+            collectSurface(store: store, id: item.id, weight: item.weight, hops: 3, into: &batch, limit: max(room, 1))
+            if batch.count <= 1 {
+                surfaced.append(item)
+                continue
+            }
+            let kept = batch.reduce(0.0) { $0 + $1.weight }
+            let dropped = item.weight - kept
+            if dropped > 1 {
+                foldCount += 1
+                foldBytes += dropped
+            }
+            surfaced.append(contentsOf: batch)
+        }
+        let ranked = surfaced.sorted { $0.weight > $1.weight }
+        for item in ranked.prefix(room) {
+            opened.append(item)
+        }
+        if ranked.count > room {
+            foldCount += ranked.count - room
+            foldBytes += ranked.dropFirst(room).reduce(0.0) { $0 + $1.weight }
+        }
+        return opened
+    }
+
+    private func collectSurface(
+        store: NodeStore,
+        id: UInt32,
+        weight: Double,
+        hops: Int,
+        into items: inout [Squarify.Item],
+        limit: Int
+    ) {
+        guard items.count < limit else { return }
+        let wrapper = Self.wrapperNames.contains(store.name(of: id).lowercased())
+        let blocked = !wrapper
+            || hops == 0
+            || !store.isDirectory(id)
+            || BundleLeaf.isLeaf(store.name(of: id))
+            || store.flags(id).contains(.opaqueName)
+        if blocked {
+            items.append(Squarify.Item(id: id, weight: weight))
+            return
+        }
+        let scanned = firstChildren(store: store, id: id, cap: 40)
+        if scanned.truncated || scanned.kids.count < 2 {
+            items.append(Squarify.Item(id: id, weight: weight))
+            return
+        }
+        let significant = scanned.kids.filter { $0.1 >= weight * 0.04 }.sorted { $0.1 > $1.1 }
+        guard significant.count >= 2 else {
+            items.append(Squarify.Item(id: id, weight: weight))
+            return
+        }
+        let before = items.count
+        for (child, childWeight) in significant where items.count < limit {
+            let chain = ChainCollapse.resolve(store: store, start: child, metric: options.metric)
+            collectSurface(
+                store: store,
+                id: chain.leaf,
+                weight: childWeight,
+                hops: hops - 1,
+                into: &items,
+                limit: limit
+            )
+        }
+        if items.count == before {
+            items.append(Squarify.Item(id: id, weight: weight))
+        }
+    }
+
+    private func firstChildren(store: NodeStore, id: UInt32, cap: Int) -> (kids: [(UInt32, Double)], truncated: Bool) {
+        guard Int(id) < store.firstChild.count else { return ([], false) }
+        var kids: [(UInt32, Double)] = []
+        var child = store.firstChild[Int(id)]
+        var seen = 0
+        while child != 0, Int(child) < store.nextSibling.count, seen < cap {
+            let next = store.nextSibling[Int(child)]
+            seen += 1
+            if !store.flags(child).contains(.trashed), !store.flags(child).contains(.opaqueName) {
+                let weight = Double(store.bytes(child, options.metric))
+                if weight > 0 { kids.append((child, weight)) }
+            }
+            child = next
+        }
+        return (kids, child != 0)
     }
 
     private struct Covered {
