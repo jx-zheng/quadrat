@@ -224,9 +224,12 @@ enum SnapshotRunner {
             FileHandle.standardError.write(Data("failed to render \(path)\n".utf8))
             exit(1)
         }
-        requireLabels(model.picture, context: URL(fileURLWithPath: path).lastPathComponent)
-        if path.contains("volume") {
-            requireNoLargeSlabs(model, context: URL(fileURLWithPath: path).lastPathComponent)
+        let context = URL(fileURLWithPath: path).lastPathComponent
+        requireLabels(model.picture, context: context)
+        // The output directory is named "volume", so match the file, not the folder.
+        // Home and the drill are different pictures.
+        if context.hasPrefix("volume-") && !context.contains("drill") {
+            requireNoLargeSlabs(model, context: context)
         }
     }
 
