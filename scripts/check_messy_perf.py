@@ -33,7 +33,7 @@ def main() -> None:
         f"present p50 {present.get('p50', 0):.3f} p99 {present.get('p99', 0):.3f} "
         f"n={present.get('samples', 0)} hz {present.get('displayHz', 0):.1f}"
     )
-    print(f"zoom p50 {report.get('zoomP50Ms', 0):.3f} ms p99 {report['zoomP99Ms']:.3f} ms n={report['zoomSamples']}")
+    print(f"zoom p50 {report.get('zoomP50Ms', 0):.3f} ms p99 {report['zoomP99Ms']:.3f} ms n={report['zoomSamples']} spikes {report.get('zoomSpikes', [])}")
     print(f"layout {report['layoutMs']:.3f} ms")
     print(
         f"footprint {report['peakRSSBytes']} resident {report['peakResidentBytes']} "

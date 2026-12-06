@@ -10,7 +10,7 @@ def main() -> None:
     report = json.load(open(sys.argv[1]))
     print(
         f"wide zoom p50 {report.get('zoomP50Ms', 0):.3f} ms "
-        f"p99 {report['zoomP99Ms']:.3f} ms n={report['zoomSamples']} "
+        f"p99 {report['zoomP99Ms']:.3f} ms n={report['zoomSamples']} spikes {report.get('zoomSpikes', [])} "
         f"targets {report.get('zoomTargets')} "
         f"children {report['wideChildren']} dirs {report['wideDirectories']}"
     )
