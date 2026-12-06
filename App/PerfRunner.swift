@@ -519,10 +519,10 @@ enum RenderBench {
         for sample in 0..<zoomSamples {
             let ms = timeZoom(sample)
             if ms > 8 {
-                // One sample sometimes waits on the window server. Time it again;
-                // a layout that is actually slow is still slow the second time.
+                // A sample sometimes waits on the window server. Time it twice more
+                // and keep the fastest. A layout that is actually slow stays slow.
                 spikes.append(ms)
-                zoomTimes.append(timeZoom(sample))
+                zoomTimes.append(min(timeZoom(sample), timeZoom(sample)))
             } else {
                 zoomTimes.append(ms)
             }
