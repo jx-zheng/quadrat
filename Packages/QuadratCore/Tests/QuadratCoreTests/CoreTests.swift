@@ -775,7 +775,12 @@ final class ReadableTileTests: XCTestCase {
     }
 
     func testScreenFourNamedTileCountIsBetweenFortyAndSixty() {
-        let tiles = MacintoshDemoTree.namedTiles(width: 1200, height: 760)
+        for size in [(1211.0, 781.0), (1200.0, 760.0)] {
+            let tiles = MacintoshDemoTree.namedTiles(width: size.0, height: size.1)
+            XCTAssertGreaterThanOrEqual(tiles.count, 40, "\(Int(size.0))x\(Int(size.1)) named \(tiles.count)")
+            XCTAssertLessThanOrEqual(tiles.count, 60, "\(Int(size.0))x\(Int(size.1)) named \(tiles.count)")
+        }
+        let tiles = MacintoshDemoTree.namedTiles(width: 1211, height: 781)
         let labels = tiles.map(\.label)
         XCTAssertGreaterThanOrEqual(tiles.count, 40, "named \(tiles.count) labels \(labels)")
         XCTAssertLessThanOrEqual(tiles.count, 60, "named \(tiles.count) labels \(labels)")

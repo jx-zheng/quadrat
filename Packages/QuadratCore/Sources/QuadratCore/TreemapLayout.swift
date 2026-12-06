@@ -630,7 +630,10 @@ public struct TreemapLayout: Equatable, Sendable {
         let packed = packChildren(store: store, id: parent, limit: max(1, budget - 2))
         let bodyY = y + header
         let bodyH = height - header
-        let laid = layoutCovering(store: store, packed: packed, parent: parent, x: x, y: bodyY, width: width, height: bodyH)
+        let laid = layoutCovering(
+            store: store, packed: packed, parent: parent,
+            x: x, y: bodyY, width: width, height: bodyH, maxBoxes: room
+        )
         guard !laid.boxes.isEmpty else { return false }
         var childNodes: [Int] = []
         childNodes.reserveCapacity(laid.boxes.count)
@@ -683,6 +686,9 @@ public struct TreemapLayout: Equatable, Sendable {
         var filesBytes: Double
         var foldCount: Int
         var foldBytes: Double
+        /// Children whose bytes sit in the fold, so a large fold can be opened again.
+        var foldedDirs: [Squarify.Item]
+        var foldedFiles: [Squarify.Item]
     }
 
     /// Largest children stay named. Small direct files become one files tile.
@@ -698,6 +704,13 @@ public struct TreemapLayout: Equatable, Sendable {
         var fileTailBytes = 0.0
         var dirTailCount = 0
         var dirTailBytes = 0.0
+        var foldedDirs: [Squarify.Item] = []
+        var foldedFiles: [Squarify.Item] = []
+        func shelve(_ child: UInt32, _ weight: Double, directory: Bool) {
+            if store.flags(child).contains(.opaqueName) { return }
+            let item = Squarify.Item(id: child, weight: weight)
+            if directory { foldedDirs.append(item) } else { foldedFiles.append(item) }
+        }
         store.forEachChild(id) { child in
             if store.flags(child).contains(.trashed) { return }
             let weight = Double(store.bytes(child, options.metric))
@@ -724,9 +737,11 @@ public struct TreemapLayout: Equatable, Sendable {
                 if isDir {
                     dirTailCount += 1
                     dirTailBytes += weight
+                    shelve(child, weight, directory: true)
                 } else {
                     fileTailCount += 1
                     fileTailBytes += weight
+                    shelve(child, weight, directory: false)
                 }
                 return
             }
@@ -734,9 +749,11 @@ public struct TreemapLayout: Equatable, Sendable {
             if dropped.isDir {
                 dirTailCount += 1
                 dirTailBytes += dropped.weight
+                shelve(dropped.id, dropped.weight, directory: true)
             } else {
                 fileTailCount += 1
                 fileTailBytes += dropped.weight
+                shelve(dropped.id, dropped.weight, directory: false)
             }
             best[minIndex] = cand
             minIndex = 0
@@ -754,9 +771,11 @@ public struct TreemapLayout: Equatable, Sendable {
             } else if cand.isDir {
                 dirTailCount += 1
                 dirTailBytes += cand.weight
+                shelve(cand.id, cand.weight, directory: true)
             } else {
                 fileTailCount += 1
                 fileTailBytes += cand.weight
+                shelve(cand.id, cand.weight, directory: false)
             }
         }
         let opened = surfaceWrappers(
@@ -764,14 +783,17 @@ public struct TreemapLayout: Equatable, Sendable {
             named: named,
             keep: keep,
             foldCount: &dirTailCount,
-            foldBytes: &dirTailBytes
+            foldBytes: &dirTailBytes,
+            folded: &foldedDirs
         )
         return Packed(
             named: opened,
             filesCount: fileTailCount,
             filesBytes: fileTailBytes,
             foldCount: dirTailCount,
-            foldBytes: dirTailBytes
+            foldBytes: dirTailBytes,
+            foldedDirs: foldedDirs,
+            foldedFiles: foldedFiles
         )
     }
 
@@ -787,7 +809,8 @@ public struct TreemapLayout: Equatable, Sendable {
         named: [Squarify.Item],
         keep: Int,
         foldCount: inout Int,
-        foldBytes: inout Double
+        foldBytes: inout Double,
+        folded: inout [Squarify.Item]
     ) -> [Squarify.Item] {
         var pool: [Squarify.Item] = []
         for item in named {
@@ -811,8 +834,10 @@ public struct TreemapLayout: Equatable, Sendable {
         }
         let ranked = pool.sorted { $0.weight > $1.weight }
         if ranked.count > keep {
-            foldCount += ranked.count - keep
-            foldBytes += ranked.dropFirst(keep).reduce(0.0) { $0 + $1.weight }
+            let extra = Array(ranked.dropFirst(keep))
+            foldCount += extra.count
+            foldBytes += extra.reduce(0.0) { $0 + $1.weight }
+            folded.append(contentsOf: extra)
         }
         return Array(ranked.prefix(keep))
     }
@@ -897,7 +922,8 @@ public struct TreemapLayout: Equatable, Sendable {
         x: Double,
         y: Double,
         width: Double,
-        height: Double
+        height: Double,
+        maxBoxes: Int
     ) -> Covered {
         var named = packed.named
         var foldCount = packed.foldCount
@@ -942,6 +968,8 @@ public struct TreemapLayout: Equatable, Sendable {
         let ranked = named.sorted { $0.weight > $1.weight }
         var chosen = ranked.count
         var boxes = lay()
+        var shelvedDirs = packed.foldedDirs
+        var shelvedFiles = packed.foldedFiles
         while chosen > 1 && boxes.contains(where: { !fits($0) && !TileFold.isRemainder($0.id) && !TileFold.isFiles($0.id) }) {
             chosen -= 1
             let dropped = ranked[chosen]
@@ -949,9 +977,11 @@ public struct TreemapLayout: Equatable, Sendable {
             if store.isDirectory(dropped.id) {
                 foldCount += 1
                 foldBytes += dropped.weight
+                shelvedDirs.append(dropped)
             } else {
                 filesCount += 1
                 filesBytes += dropped.weight
+                shelvedFiles.append(dropped)
             }
             boxes = lay()
         }
@@ -959,13 +989,82 @@ public struct TreemapLayout: Equatable, Sendable {
         if boxes.contains(where: { TileFold.isRemainder($0.id) && !fits($0) }) {
             foldCount = 0
             foldBytes = 0
+            shelvedDirs.removeAll()
             boxes = lay()
         }
         if boxes.contains(where: { TileFold.isFiles($0.id) && !fits($0) }) {
             filesCount = 0
             filesBytes = 0
+            shelvedFiles.removeAll()
             boxes = lay()
         }
+        // A fold that came out as a large block still holds nameable children. Lay the
+        // largest of those inside the block so the block is not one near-blank slab.
+        func carve(_ aggregateID: UInt32, shelved: [Squarify.Item], files: Bool) {
+            guard let box = boxes.first(where: { $0.id == aggregateID }),
+                  box.width >= 160, box.height >= 120, shelved.count >= 2 else { return }
+            let pool = shelved.sorted { $0.weight > $1.weight }
+            let totalCount = files ? filesCount : foldCount
+            let totalBytes = files ? filesBytes : foldBytes
+            let hiddenCount = totalCount - pool.count
+            let hiddenBytes = totalBytes - pool.reduce(0.0) { $0 + $1.weight }
+            let most = min(4, pool.count)
+            for extra in stride(from: most, through: 1, by: -1) {
+                let promoted = Array(pool.prefix(extra))
+                let leftCount = hiddenCount + (pool.count - extra)
+                if leftCount == 1 { continue }
+                let leftBytes = hiddenBytes + pool.dropFirst(extra).reduce(0.0) { $0 + $1.weight }
+                let saved = (filesCount, filesBytes, foldCount, foldBytes)
+                if files {
+                    filesCount = leftCount
+                    filesBytes = leftBytes
+                } else {
+                    foldCount = leftCount
+                    foldBytes = leftBytes
+                }
+                let candidates = layouts(promoted, leftCount: leftCount, leftBytes: leftBytes)
+                if let laid = candidates.first(where: { boxes.count - 1 + $0.count <= maxBoxes && $0.allSatisfy(fits) }) {
+                    boxes.removeAll { $0.id == aggregateID }
+                    boxes.append(contentsOf: laid)
+                    return
+                }
+                (filesCount, filesBytes, foldCount, foldBytes) = saved
+            }
+            func layouts(_ promoted: [Squarify.Item], leftCount: Int, leftBytes: Double) -> [[LayoutBox]] {
+                var batch = promoted
+                if leftCount > 0, leftBytes > 0 {
+                    batch.append(Squarify.Item(id: aggregateID, weight: leftBytes))
+                }
+                var options: [[LayoutBox]] = [
+                    Squarify.layout(items: batch, x: box.x, y: box.y, width: box.width, height: box.height, gap: self.options.gap)
+                ]
+                // Weight-proportional squarify gives a heavy remainder the whole block and
+                // leaves the names as strips. Full-width bands keep each name readable.
+                let band = 48.0
+                let gap = self.options.gap
+                var bands: [LayoutBox] = []
+                var cursor = box.y
+                for item in promoted {
+                    let next = cursor + band
+                    let limit = box.y + box.height - (leftCount > 0 ? band : 0)
+                    if next > limit + 0.5 { break }
+                    bands.append(LayoutBox(id: item.id, x: box.x, y: cursor, width: box.width, height: band))
+                    cursor = next + gap
+                }
+                if bands.count == promoted.count {
+                    let leftH = box.y + box.height - cursor
+                    if leftCount == 0 || leftH >= self.options.minTileHeight {
+                        if leftCount > 0 {
+                            bands.append(LayoutBox(id: aggregateID, x: box.x, y: cursor, width: box.width, height: max(0, leftH)))
+                        }
+                        options.append(bands)
+                    }
+                }
+                return options
+            }
+        }
+        carve(TileFold.remainderID(parent: parent), shelved: shelvedDirs, files: false)
+        carve(TileFold.filesID(parent: parent), shelved: shelvedFiles, files: true)
         if boxes.allSatisfy(fits) {
             return Covered(boxes: boxes, foldCount: foldCount, foldBytes: foldBytes, filesCount: filesCount, filesBytes: filesBytes)
         }
