@@ -573,7 +573,7 @@ enum RenderBench {
             let primaryHeight = (NSScreen.screens.first ?? NSScreen.main)?.frame.height ?? 0
             return (windowPoint, CGPoint(x: appKit.x, y: primaryHeight - appKit.y))
         }
-        func take(created: CFTimeInterval, serialBefore: UInt64) -> Bool {
+        func take(created: CFTimeInterval, serialBefore: UInt64, generationBefore: Int) -> Bool {
             var deliveredAt = 0.0
             var committedAt = 0.0
             let deadline = Date().addingTimeInterval(0.05)
@@ -586,14 +586,20 @@ enum RenderBench {
                 }
             }
             guard deliveredAt >= created, committedAt >= created else { return false }
-            let generationAtCommit = clock.generation
+            // A callback that ran during the flush already has the target time of the
+            // frame that contains this commit. Waiting for a later callback skips that frame.
             var presented = 0.0
-            let frameDeadline = Date().addingTimeInterval(0.08)
-            while Date() < frameDeadline {
-                RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.002))
-                if clock.generation > generationAtCommit, clock.lastTarget > created {
-                    presented = clock.lastTarget
-                    break
+            if clock.generation > generationBefore, clock.lastTarget > committedAt {
+                presented = clock.lastTarget
+            } else {
+                let seen = clock.generation
+                let frameDeadline = Date().addingTimeInterval(0.08)
+                while Date() < frameDeadline {
+                    RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.002))
+                    if clock.generation > seen, clock.lastTarget > committedAt {
+                        presented = clock.lastTarget
+                        break
+                    }
                 }
             }
             guard presented > created else { return false }
@@ -611,6 +617,7 @@ enum RenderBench {
             let point = points[(sample * 7) % points.count]
             let (windowPoint, screenPoint) = cgPoint(for: point)
             let serialBefore = view.hoverSerial
+            let generationBefore = clock.generation
             let created: CFTimeInterval?
             if synthetic {
                 created = sendSynthetic(view: view, window: window, windowPoint: windowPoint, number: sample)
@@ -618,7 +625,7 @@ enum RenderBench {
                 created = postHID(at: screenPoint)
             }
             guard let created else { sample += 1; continue }
-            if take(created: created, serialBefore: serialBefore) {
+            if take(created: created, serialBefore: serialBefore, generationBefore: generationBefore) {
                 sample += 1
                 misses = 0
                 continue
