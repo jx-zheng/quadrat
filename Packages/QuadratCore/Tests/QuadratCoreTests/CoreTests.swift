@@ -894,20 +894,109 @@ final class ReadableTileTests: XCTestCase {
         XCTAssertFalse(OpaqueName.isHashOrUUID("Google"))
         XCTAssertFalse(OpaqueName.isHashOrUUID("Xcode.app"))
         XCTAssertFalse(OpaqueName.isHashOrUUID("Anki2"))
+        XCTAssertTrue(OpaqueName.isHashOrUUID("com_apple_00ab12cd"))
+        XCTAssertTrue(OpaqueName.isHashOrUUID("com.apple.4F1C0000-11ee-4f00-9c00-000000000001"))
+        XCTAssertFalse(OpaqueName.isHashOrUUID("Photos Library.photoslibrary"))
     }
 
     func testHoverCardDoesNotCoverTheTile() {
-        let tile = HoverCardLayout.Rect(x: 100, y: 80, width: 200, height: 160)
-        let origin = HoverCardLayout.origin(
-            cursorX: 140, cursorY: 110, tile: tile, boundsWidth: 1200, boundsHeight: 760
+        let boundsW = 1200.0
+        let boundsH = 760.0
+        let cases: [(String, HoverCardLayout.Rect, Double, Double)] = [
+            ("interior", HoverCardLayout.Rect(x: 100, y: 80, width: 200, height: 160), 140, 110),
+            ("right edge", HoverCardLayout.Rect(x: 980, y: 200, width: 180, height: 140), 1100, 240),
+            ("bottom edge", HoverCardLayout.Rect(x: 400, y: 600, width: 220, height: 140), 460, 680),
+            ("bottom-right corner", HoverCardLayout.Rect(x: 900, y: 580, width: 260, height: 160), 1120, 700),
+            ("top-left corner", HoverCardLayout.Rect(x: 0, y: 0, width: 180, height: 120), 20, 16),
+            ("tiny tile", HoverCardLayout.Rect(x: 500, y: 300, width: 12, height: 10), 504, 304),
+            ("huge tile", HoverCardLayout.Rect(x: 40, y: 40, width: 820, height: 560), 400, 300)
+        ]
+        for (name, tile, cursorX, cursorY) in cases {
+            let origin = HoverCardLayout.origin(
+                cursorX: cursorX, cursorY: cursorY, tile: tile,
+                boundsWidth: boundsW, boundsHeight: boundsH
+            )
+            let card = HoverCardLayout.Rect(
+                x: origin.x, y: origin.y,
+                width: HoverCardLayout.cardWidth, height: HoverCardLayout.cardHeight
+            )
+            XCTAssertFalse(card.intersects(tile), "\(name) card covers the tile at \(origin)")
+            XCTAssertGreaterThanOrEqual(origin.x, HoverCardLayout.padding, name)
+            XCTAssertGreaterThanOrEqual(origin.y, HoverCardLayout.padding, name)
+            XCTAssertLessThanOrEqual(origin.x + card.width, boundsW - HoverCardLayout.padding + 0.1, name)
+            XCTAssertLessThanOrEqual(origin.y + card.height, boundsH - HoverCardLayout.padding + 0.1, name)
+        }
+        // Below-right of the pointer when that spot is free of the tile and the window edge.
+        let open = HoverCardLayout.origin(
+            cursorX: 40, cursorY: 40,
+            tile: HoverCardLayout.Rect(x: 400, y: 400, width: 80, height: 60),
+            boundsWidth: boundsW, boundsHeight: boundsH
         )
-        let card = HoverCardLayout.Rect(
-            x: origin.x, y: origin.y,
-            width: HoverCardLayout.cardWidth, height: HoverCardLayout.cardHeight
+        XCTAssertEqual(open.x, 40 + HoverCardLayout.offset, accuracy: 0.1)
+        XCTAssertEqual(open.y, 40 + HoverCardLayout.offset, accuracy: 0.1)
+    }
+
+    func testGroupingStopsAtTwoLevelsAndHashesStayFolded() {
+        let tree = HomeShapedTree.build(hashDirectories: 40, cacheHashes: 12, devices: 8)
+        let layout = TreemapLayout.build(
+            store: tree.store, rootID: tree.store.rootID, width: 1440, height: 900,
+            options: .browsing(metric: .allocated, zoomed: false)
         )
-        XCTAssertFalse(card.intersects(tile))
-        XCTAssertGreaterThanOrEqual(origin.x, HoverCardLayout.padding)
-        XCTAssertGreaterThanOrEqual(origin.y, HoverCardLayout.padding)
+        let visible = layout.nodes.filter { $0.depth > 0 && $0.width > 1 && $0.height > 1 }
+        let named = visible.filter { $0.showsLabel && !$0.label.isEmpty }
+        XCTAssertGreaterThanOrEqual(named.count, 12, "named \(named.count) \(named.map(\.label))")
+        XCTAssertLessThanOrEqual(named.count, 60, "named \(named.count)")
+        for node in visible {
+            XCTAssertLessThanOrEqual(node.depth, 3, node.label)
+            if node.childCount > 0 {
+                XCTAssertLessThanOrEqual(node.depth, 2, "a third group would nest \(node.label)")
+            }
+            XCTAssertFalse(node.label.contains("…") || node.label.contains("..."), node.label)
+            XCTAssertFalse(OpaqueName.isHashOrUUID(node.label), node.label)
+            if node.showsLabel {
+                XCTAssertTrue(LabelFit.fits(
+                    name: node.label, sizeText: ByteFormat.bytes(node.sizeBytes),
+                    tileWidth: node.width, tileHeight: node.height, header: node.header
+                ), node.label)
+            }
+        }
+        let labels = named.map(\.label)
+        XCTAssertTrue(labels.contains { $0.contains("Xcode") }, "big apps stay named \(labels)")
+        XCTAssertTrue(labels.contains { $0.contains("AssetsV2") || $0.contains("files") || $0.contains("smaller") }, "assets \(labels)")
+        let rootArea = layout.nodes[layout.root].width * layout.nodes[layout.root].height
+        for node in visible where node.header > 0 && node.width * node.height >= rootArea * 0.02 {
+            var kids = 0
+            if node.childCount > 0 {
+                for slot in node.childStart..<(node.childStart + node.childCount) {
+                    let child = layout.childIndex[slot]
+                    if layout.nodes[child].width > 1 && layout.nodes[child].height > 1 { kids += 1 }
+                }
+            }
+            XCTAssertGreaterThan(kids, 0, "empty header \(node.label)")
+        }
+    }
+
+    func testJumpTargetsFromAHomeRootStillFindDeveloper() {
+        var store = NodeStore()
+        let you = store.addRoot(name: "you")
+        let library = store.addNode(parent: you, name: "Library", allocBytes: 0, logicalBytes: 0, kind: .developer, flags: .directory)
+        let libDev = store.addNode(parent: library, name: "Developer", allocBytes: 0, logicalBytes: 0, kind: .developer, flags: .directory)
+        _ = store.addNode(parent: libDev, name: "CoreSimulator", allocBytes: 13_800_000_000, logicalBytes: 13_800_000_000, kind: .developer, flags: [])
+        let homeDev = store.addNode(parent: you, name: "Developer", allocBytes: 0, logicalBytes: 0, kind: .developer, flags: .directory)
+        _ = store.addNode(parent: homeDev, name: "checkout", allocBytes: 3_200_000_000, logicalBytes: 3_200_000_000, kind: .developer, flags: [])
+        _ = store.addNode(parent: you, name: "Downloads", allocBytes: 580_000_000, logicalBytes: 580_000_000, kind: .documents, flags: [])
+        store.recomputeAll()
+        let prefix = "/Users/you"
+        XCTAssertEqual(JumpTargets.resolve(store: store, homePrefix: prefix, key: .home), you)
+        XCTAssertEqual(JumpTargets.resolve(store: store, homePrefix: prefix, key: .homeDeveloper), homeDev)
+        XCTAssertEqual(JumpTargets.resolve(store: store, homePrefix: prefix, key: .libraryDeveloper), libDev)
+        XCTAssertGreaterThan(store.bytes(you, .allocated), 0)
+        XCTAssertNotEqual(store.bytes(homeDev, .allocated), store.bytes(libDev, .allocated))
+        let volume = HomeShapedTree.build(hashDirectories: 4, cacheHashes: 2, devices: 1)
+        XCTAssertEqual(
+            JumpTargets.walk(store: volume.store, components: ["Users", "you", "Developer"]),
+            volume.homeDeveloper
+        )
     }
 
 

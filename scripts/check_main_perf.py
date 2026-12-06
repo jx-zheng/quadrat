@@ -16,6 +16,7 @@ def main() -> None:
     print(
         f"root footprint {peak} resident {resident}; directory items/s {rate:.0f}; "
         f"hover p99 {frames['hoverP99Ms']:.3f} n={frames['hoverSamples']} "
+        f"frame p50 {frames['hoverFrameP50Ms']:.3f} p99 {frames['hoverFrameP99Ms']:.3f} "
         f"scale {frames['backingScale']} draws {frames['hoverDrawCount']}"
     )
     assert peak < 100 * 1024 * 1024, "root footprint is over 100 MB"
@@ -23,6 +24,8 @@ def main() -> None:
     assert rate >= 250000, "directory scan is slower than 250k items/s"
     assert frames["hoverSamples"] >= 500
     assert frames["hoverP99Ms"] < 4, "hover p99"
+    assert frames["hoverFrameSamples"] >= 500
+    assert frames["hoverFrameP99Ms"] < 16, "hover frame p99"
     assert frames["backingScale"] >= 2
     assert frames["hoverDrawCount"] == 0
     assert unlabeled == 0, "unlabeled tiles on the volume"

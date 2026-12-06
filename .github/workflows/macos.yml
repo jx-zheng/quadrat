@@ -160,6 +160,59 @@ jobs:
             /tmp/quadrat-messy/messy-dark.png
           if-no-files-found: error
 
+      - name: Side by side and perf notes
+        run: |
+          set -euo pipefail
+          swiftc scripts/side_by_side.swift -o /tmp/side_by_side
+          /tmp/side_by_side \
+            scripts/fixtures/mockup-dark.png \
+            /tmp/quadrat-snapshots/screen-4-dark.png \
+            /tmp/quadrat-volume/side-by-side.png
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          lines = []
+          def load(path):
+              file = Path(path)
+              if not file.exists():
+                  return None
+              return json.loads(file.read_text())
+          main = load("/tmp/quadrat-perf/perf.json")
+          messy = load("/tmp/quadrat-messy/perf.json")
+          wide = load("/tmp/quadrat-zoom/perf.json")
+          if main:
+              frames = main["frames"]
+              lines.append(
+                  f"main hover p50 {frames['hoverP50Ms']:.3f} ms p99 {frames['hoverP99Ms']:.3f} ms "
+                  f"frame p50 {frames['hoverFrameP50Ms']:.3f} ms p99 {frames['hoverFrameP99Ms']:.3f} ms "
+                  f"n={frames['hoverSamples']} scale {frames['backingScale']}"
+              )
+              lines.append(
+                  f"main zoom p50 {frames.get('zoomP50Ms', 0):.3f} ms p99 {frames.get('zoomP99Ms', 0):.3f} ms"
+              )
+              idle = main.get("idle", {})
+              lines.append(
+                  f"main footprint {main['rootScan']['peakRSSBytes']} "
+                  f"idle cpu {idle.get('cpuPercent', 0):.3f}%"
+              )
+          if messy:
+              lines.append(
+                  f"messy hover p50 {messy['hoverP50Ms']:.3f} ms p99 {messy['hoverP99Ms']:.3f} ms "
+                  f"frame p50 {messy['hoverFrameP50Ms']:.3f} ms p99 {messy['hoverFrameP99Ms']:.3f} ms "
+                  f"zoom p50 {messy.get('zoomP50Ms', 0):.3f} ms p99 {messy['zoomP99Ms']:.3f} ms "
+                  f"footprint {messy['peakRSSBytes']}"
+              )
+          if wide:
+              lines.append(
+                  f"home/library zoom p50 {wide.get('zoomP50Ms', 0):.3f} ms "
+                  f"p99 {wide['zoomP99Ms']:.3f} ms targets {wide.get('zoomTargets')}"
+              )
+          text = "\n".join(lines) + "\n"
+          Path("/tmp/quadrat-perf/perf.txt").write_text(text)
+          Path("/tmp/quadrat-volume/perf.txt").write_text(text)
+          print(text)
+          PY
+
       - name: Upload volume snapshots
         uses: actions/upload-artifact@v4
         with:

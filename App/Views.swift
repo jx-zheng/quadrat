@@ -499,12 +499,16 @@ struct WorkspaceView: View {
                     picture: picture,
                     scheme: scheme,
                     hover: model.hover,
+                    cardCopy: { id in model.hoverCopy(for: id) },
                     onHover: { id in
                         let next = (id == nil || id == model.zoomID) ? nil : id
-                        if model.hover != next { model.hover = next }
-                    },
-                    onHoverPoint: { point in
-                        if model.hoverPoint != point { model.hoverPoint = point }
+                        let app = model
+                        guard app.hover != next else { return }
+                        // The highlight and card are already on the layer. Publishing
+                        // here would rebuild this view before the frame is presented.
+                        DispatchQueue.main.async {
+                            if app.hover != next { app.hover = next }
+                        }
                     },
                     onClick: { point in
                         model.click(at: point)
@@ -518,11 +522,8 @@ struct WorkspaceView: View {
                         scheme: scheme
                     )
                 }
-                if let hover = model.hover, model.phase != .picker, !model.showTrash, let tile = picture.tiles.first(where: { $0.id == hover }) {
-                    let origin = tooltipOrigin(tile: tile, in: geo.size, cursor: model.hoverPoint)
-                    TooltipCard(model: model, id: hover)
-                        .offset(x: origin.x, y: origin.y)
-                }
+                // The hover card is a layer on the map. It is not a SwiftUI view,
+                // so moving the pointer does not rebuild the treemap.
             }
             .onAppear { model.updateViewport(geo.size) }
             .onChange(of: geo.size) { _, newSize in model.updateViewport(newSize) }
@@ -543,20 +544,6 @@ struct WorkspaceView: View {
             return "\(title). \(model.displayName(of: hover)), \(ByteFormat.bytes(model.nodeBytes(hover)))"
         }
         return "Treemap of \(title). Click a folder to zoom."
-    }
-
-    private func tooltipOrigin(tile: TileDraw, in size: CGSize, cursor: CGPoint) -> CGPoint {
-        let hasCursor = cursor.x != 0 || cursor.y != 0
-        let cursorX = hasCursor ? cursor.x : tile.x + tile.width / 2
-        let cursorY = hasCursor ? cursor.y : tile.y + tile.height / 2
-        let placed = HoverCardLayout.origin(
-            cursorX: cursorX,
-            cursorY: cursorY,
-            tile: HoverCardLayout.Rect(x: tile.x, y: tile.y, width: tile.width, height: tile.height),
-            boundsWidth: size.width,
-            boundsHeight: size.height
-        )
-        return CGPoint(x: placed.x, y: placed.y)
     }
 
     private var legend: some View {
@@ -639,8 +626,8 @@ struct TreemapHost: NSViewRepresentable {
     var picture: MapPicture
     var scheme: ColorScheme
     var hover: UInt32?
+    var cardCopy: (UInt32) -> HoverCardCopy
     var onHover: (UInt32?) -> Void
-    var onHoverPoint: (CGPoint) -> Void
     var onClick: (CGPoint) -> Void
 
     func makeNSView(context: Context) -> TreemapMapView {
@@ -651,11 +638,16 @@ struct TreemapHost: NSViewRepresentable {
 
     func updateNSView(_ view: TreemapMapView, context: Context) {
         view.onHoverID = onHover
-        view.onHoverPoint = onHoverPoint
         view.onClick = onClick
+        view.cardCopy = cardCopy
         view.backingScale = 2
         view.show(picture: picture, scheme: scheme)
-        view.highlight(id: hover)
+        // A moving pointer already placed the card. A snapshot pins the hover
+        // before any mouse event, and that is the only time we place it here.
+        if view.trackedCursor == nil {
+            view.highlight(id: hover)
+            view.positionCard(id: hover, cursor: nil)
+        }
     }
 }
 
@@ -897,7 +889,7 @@ struct SidebarView: View {
 
     private func jumpLink(_ title: String, _ symbol: String, _ key: JumpTargets.Key) -> some View {
         let id = jumpID(key)
-        let trailing = id.map { ByteFormat.bytes(model.nodeBytes($0)) } ?? ""
+        let trailing = id.map { ByteFormat.bytes(model.store.bytes($0, model.metric)) } ?? ""
         return sidebarRow(symbol: symbol, title: title, trailing: trailing, selected: false) {
             if let id { model.jump(to: id) }
         }

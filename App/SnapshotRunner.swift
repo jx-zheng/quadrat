@@ -321,6 +321,25 @@ enum SnapshotRunner {
         FileHandle.standardError.write(Data("hoverCardMissesTile \(tile.name)\n".utf8))
     }
 
+    /// A real window-server capture, not a view bitmap.
+    private static func captureWindow(_ window: NSWindow, to url: URL) -> Bool {
+        let id = window.windowNumber
+        guard id > 0 else { return false }
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        task.arguments = ["-l", "\(id)", "-x", "-o", url.path]
+        do {
+            try task.run()
+            task.waitUntilExit()
+        } catch {
+            return false
+        }
+        guard task.terminationStatus == 0 else { return false }
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let bytes = attrs[.size] as? Int, bytes > 8_000 else { return false }
+        return true
+    }
+
     private static func write<V: View>(_ view: V, to url: URL) -> Bool {
         autoreleasepool {
             let host = NSHostingView(rootView: view)
@@ -351,10 +370,21 @@ enum SnapshotRunner {
             ) else { return false }
             rep.size = NSSize(width: 1440, height: 900)
             host.cacheDisplay(in: points, to: rep)
+            window.orderFrontRegardless()
+            for _ in 0..<4 {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+                host.layoutSubtreeIfNeeded()
+                CATransaction.flush()
+            }
+            let captured = Self.captureWindow(window, to: url)
             // One release only. close() would free the window, and the pool would free it again.
             window.isReleasedWhenClosed = false
             window.contentView = nil
             window.orderOut(nil)
+            if captured, FileManager.default.fileExists(atPath: url.path) {
+                return true
+            }
+            FileHandle.standardError.write(Data("screencapture missed \(url.lastPathComponent); wrote the view bitmap\n".utf8))
             guard let data = rep.representation(using: .png, properties: [:]) else { return false }
             do {
                 try data.write(to: url)

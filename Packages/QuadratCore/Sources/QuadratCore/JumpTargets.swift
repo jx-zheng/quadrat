@@ -35,9 +35,13 @@ public enum JumpTargets {
         guard !components.isEmpty, store.rootID != 0 else { return nil }
         var id = store.rootID
         var rest = components
-        if store.name(of: id) == rest[0] {
-            rest = Array(rest.dropFirst())
+        // A scan that started at the home folder is already "you", not "Users".
+        // Drop the components up to and including the root's own name.
+        let rootName = store.name(of: id)
+        if let index = rest.firstIndex(of: rootName) {
+            rest = Array(rest[(index + 1)...])
         }
+        if rest.isEmpty { return id }
         for part in rest {
             var found: UInt32?
             store.forEachChild(id) { child in

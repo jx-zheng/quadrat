@@ -6,14 +6,36 @@ public enum OpaqueName {
         let base = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !base.isEmpty else { return false }
         if looksLikeUUID(base) { return true }
-        let compact = base.filter { $0.isHexDigit }
-        if compact.count == base.count, compact.count >= 6 { return true }
-        if compact.count == base.count, compact.count >= 2, compact.count <= 5,
-           base == base.uppercased() || base == base.lowercased() {
-            return true
+        if isHexToken(base) { return true }
+        let stripped = stripVendorPrefix(base)
+        if stripped != base {
+            if looksLikeUUID(stripped) || isHexToken(stripped) { return true }
         }
-        if base.allSatisfy(\.isNumber), base.count >= 5 { return true }
         return false
+    }
+
+    /// Hex, or hex with `-` / `_` separators, long enough to be a generated id.
+    private static func isHexToken(_ name: String) -> Bool {
+        let compact = name.filter(\.isHexDigit)
+        let extras = name.filter { $0 == "-" || $0 == "_" || $0 == "." }
+        guard compact.count + extras.count == name.count, compact.count >= 6 else {
+            if compact.count == name.count, compact.count >= 2, compact.count <= 5,
+               name == name.uppercased() || name == name.lowercased() {
+                return true
+            }
+            if name.allSatisfy(\.isNumber), name.count >= 5 { return true }
+            return false
+        }
+        return true
+    }
+
+    private static func stripVendorPrefix(_ name: String) -> String {
+        let lower = name.lowercased()
+        let prefixes = ["com.apple.", "com_apple_", "com.google.", "group.com.", "group."]
+        for prefix in prefixes where lower.hasPrefix(prefix) {
+            return String(name.dropFirst(prefix.count))
+        }
+        return name
     }
 
     private static func looksLikeUUID(_ name: String) -> Bool {

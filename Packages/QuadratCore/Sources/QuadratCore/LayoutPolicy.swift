@@ -36,6 +36,12 @@ public enum ChainCollapse {
             names.append(store.name(of: only))
             steps += 1
         }
+        // A long wrapper chain ending in one file is that file (`Docker.raw`).
+        // A folder with a single file keeps the folder, so both names can be drawn.
+        if names.count >= 3, let onlyFile = soleFileChild(store: store, id: leaf, metric: metric) {
+            names.append(store.name(of: onlyFile))
+            leaf = onlyFile
+        }
         let title = displayTitle(names: names)
         return Chain(leaf: leaf, title: title, names: names)
     }
@@ -46,9 +52,12 @@ public enum ChainCollapse {
             return bundle
         }
         let boring: Set<String> = ["contents", "macos", "resources", "frameworks", "versions", "helpers"]
-        let kept = names.filter { !boring.contains($0.lowercased()) }
-        let use = kept.isEmpty ? names : kept
-        return use.count > 1 ? use.joined(separator: " / ") : ""
+        let kept = names.filter {
+            !boring.contains($0.lowercased()) && !OpaqueName.isHashOrUUID($0)
+        }
+        let use = kept.isEmpty ? names.filter { !OpaqueName.isHashOrUUID($0) } : kept
+        if use.isEmpty { return names.last(where: { !OpaqueName.isHashOrUUID($0) }) ?? "" }
+        return use.count > 1 ? use.joined(separator: " / ") : (names.count > 1 ? use[0] : "")
     }
 
     /// Walk upward while this node is the parent's only real child, so a drill-in
@@ -95,6 +104,17 @@ public enum ChainCollapse {
     }
 
     private static func soleDirectoryChild(store: NodeStore, id: UInt32, metric: SizeMetric) -> UInt32? {
+        guard let only = soleSignificantChild(store: store, id: id, metric: metric), store.isDirectory(only) else { return nil }
+        return only
+    }
+
+    /// A folder that holds one real file (`Docker.raw` under a chain of wrappers) is named for that file.
+    private static func soleFileChild(store: NodeStore, id: UInt32, metric: SizeMetric) -> UInt32? {
+        guard let only = soleSignificantChild(store: store, id: id, metric: metric), !store.isDirectory(only) else { return nil }
+        return only
+    }
+
+    private static func soleSignificantChild(store: NodeStore, id: UInt32, metric: SizeMetric) -> UInt32? {
         guard id != 0, Int(id) < store.firstChild.count else { return nil }
         var child = store.firstChild[Int(id)]
         var found: UInt32?
@@ -107,7 +127,7 @@ public enum ChainCollapse {
             if !store.flags(child).contains(.trashed), store.bytes(child, metric) > 0 {
                 count += 1
                 if count > 1 { return nil }
-                found = store.isDirectory(child) ? child : nil
+                found = child
             }
             child = next
         }
@@ -131,20 +151,27 @@ public enum LabelFit {
         let nameWidth = Double(name.count) * 7.6
         let sizeWidth = Double(sizeText.count) * 6.8
         let available = tileWidth - inset * 2
+        // A chain is one line. Wrapping "Containers / com.docker…" looks like a clipped path.
+        if name.contains(" / ") {
+            let line = nameWidth + sizeWidth + 10
+            if header > 0 { return header >= 18 && line <= available }
+            return line <= available && tileHeight >= minLabelHeight
+        }
         if header > 0 {
-            // A header may drop the size if the name alone is what fits.
-            return header >= 16 && nameWidth <= available
+            if header >= 18 && nameWidth + sizeWidth + 10 <= available { return true }
+            // Name on the first line, size on the second. Both are complete.
+            return header >= 32 && nameWidth <= available && sizeWidth <= available
         }
         if sizeWidth > available { return false }
         if nameWidth <= available {
             return tileHeight >= minLabelHeight
         }
-        // A tall tile may wrap the full name. Never clip it to a fragment.
-        guard available > 8 else { return false }
+        // A tall tile may wrap the full name onto two or three lines. The whole
+        // string stays; a fourth line would clip, so that tile stays unlabeled.
+        guard available > 24 else { return false }
         let lines = Int((nameWidth / available).rounded(.up))
         if lines < 2 || lines > 3 { return false }
-        let needed = Double(lines) * 16 + 16 + 8
-        return tileHeight >= needed
+        return tileHeight >= Double(lines) * 16 + 18
     }
 
     public static let minLabelWidth: Double = 40

@@ -2,6 +2,9 @@ name: core
 
 on:
   pull_request:
+    paths:
+      - "Packages/**"
+      - ".github/workflows/core.yml"
 
 concurrency:
   group: core-${{ github.workflow }}-${{ github.ref }}

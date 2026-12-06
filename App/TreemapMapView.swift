@@ -4,6 +4,13 @@ import QuadratCore
 import QuartzCore
 import SwiftUI
 
+struct HoverCardCopy {
+    var title: String
+    var path: String
+    var size: String
+    var meta: String
+}
+
 /// Each tile is its own layer: a rounded rect fill, optional vector hatch, and a text layer.
 /// Hover only moves the highlight layer. Nothing here assigns a contents image.
 final class TreemapMapView: NSView {
@@ -17,6 +24,11 @@ final class TreemapMapView: NSView {
 
     private let tilesLayer = CALayer()
     private let highlightLayer = CALayer()
+    private let cardLayer = CALayer()
+    private let cardTitle = CATextLayer()
+    private let cardPath = CATextLayer()
+    private let cardSize = CATextLayer()
+    private let cardMeta = CATextLayer()
     private var tileLayers: [CALayer] = []
     private var labelLayers: [CATextLayer] = []
     private var headerLayers: [CALayer] = []
@@ -25,6 +37,54 @@ final class TreemapMapView: NSView {
     private var shownPicture: MapPicture?
     private var shownScheme: ColorScheme?
     private var tracking: NSTrackingArea?
+    private var lastNotified: UInt32?
+    private var lastCardID: UInt32?
+    private var layingOut = false
+    /// Set once the pointer has moved. Snapshots pin a hover without this.
+    var trackedCursor: CGPoint?
+    var cardCopy: ((UInt32) -> HoverCardCopy)?
+
+    /// The card is built once. Hover only moves it and replaces its text.
+    func positionCard(id: UInt32?, cursor: CGPoint?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        guard let id, let rect = rects[id] else {
+            cardLayer.isHidden = true
+            lastCardID = nil
+            CATransaction.commit()
+            return
+        }
+        if id != lastCardID {
+            let copy = cardCopy?(id) ?? HoverCardCopy(title: "", path: "", size: "", meta: "")
+            cardTitle.string = copy.title
+            cardPath.string = copy.path
+            cardSize.string = copy.size
+            cardMeta.string = copy.meta
+            lastCardID = id
+        }
+        let cursorX = Double(cursor?.x ?? rect.midX)
+        let cursorY = Double(cursor?.y ?? rect.midY)
+        let placed = HoverCardLayout.origin(
+            cursorX: cursorX,
+            cursorY: cursorY,
+            tile: HoverCardLayout.Rect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height),
+            boundsWidth: bounds.width,
+            boundsHeight: bounds.height
+        )
+        cardLayer.frame = CGRect(
+            x: placed.x, y: placed.y,
+            width: HoverCardLayout.cardWidth, height: HoverCardLayout.cardHeight
+        )
+        cardLayer.isHidden = false
+        CATransaction.commit()
+    }
+
+    /// Rasterize the highlight and the card so the frame that shows them has been produced.
+    func renderHoverFrame() {
+        CATransaction.flush()
+        highlightLayer.displayIfNeeded()
+        cardLayer.displayIfNeeded()
+    }
 
     override var isFlipped: Bool { true }
 
@@ -39,20 +99,60 @@ final class TreemapMapView: NSView {
         highlightLayer.zPosition = 1
         layer?.addSublayer(tilesLayer)
         layer?.addSublayer(highlightLayer)
+        installCard()
+    }
+
+    private func installCard() {
+        cardLayer.cornerRadius = 12
+        cardLayer.backgroundColor = NSColor.black.withAlphaComponent(0.88).cgColor
+        cardLayer.shadowOpacity = 0.28
+        cardLayer.shadowRadius = 14
+        cardLayer.shadowOffset = CGSize(width: 0, height: 6)
+        cardLayer.isHidden = true
+        cardLayer.zPosition = 2
+        cardLayer.masksToBounds = false
+        func style(_ text: CATextLayer, size: CGFloat, alpha: CGFloat, frame: CGRect, wrap: Bool) {
+            text.fontSize = size
+            text.foregroundColor = NSColor.white.withAlphaComponent(alpha).cgColor
+            text.alignmentMode = .left
+            text.isWrapped = wrap
+            text.truncationMode = .none
+            text.contentsScale = 2
+            text.frame = frame
+            cardLayer.addSublayer(text)
+        }
+        style(cardTitle, size: 13, alpha: 1, frame: CGRect(x: 12, y: 8, width: 256, height: 18), wrap: false)
+        style(cardPath, size: 11, alpha: 0.72, frame: CGRect(x: 12, y: 28, width: 256, height: 28), wrap: true)
+        style(cardSize, size: 22, alpha: 1, frame: CGRect(x: 12, y: 58, width: 256, height: 28), wrap: false)
+        style(cardMeta, size: 12, alpha: 0.72, frame: CGRect(x: 12, y: 92, width: 256, height: 36), wrap: true)
+        layer?.addSublayer(cardLayer)
     }
 
     required init?(coder: NSCoder) { nil }
 
     override func layout() {
         super.layout()
+        guard !layingOut else { return }
+        layingOut = true
+        defer { layingOut = false }
         let scale = resolvedScale
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         tilesLayer.frame = bounds
         tilesLayer.contentsScale = scale
         highlightLayer.contentsScale = scale
+        cardLayer.contentsScale = scale
+        cardTitle.contentsScale = scale
+        cardPath.contentsScale = scale
+        cardSize.contentsScale = scale
+        cardMeta.contentsScale = scale
         layer?.contentsScale = scale
         CATransaction.commit()
+        // The first SwiftUI update can run before the view has a size.
+        // Place a pinned card again once the bounds are real.
+        if trackedCursor == nil, let id = lastCardID, bounds.width > 8, bounds.height > 8 {
+            positionCard(id: id, cursor: nil)
+        }
     }
 
     var resolvedScale: CGFloat {
@@ -63,6 +163,8 @@ final class TreemapMapView: NSView {
         if picture == shownPicture, scheme == shownScheme { return }
         shownPicture = picture
         shownScheme = scheme
+        trackedCursor = nil
+        positionCard(id: nil, cursor: nil)
         tileLayout = picture.layout
         rects.removeAll(keepingCapacity: true)
         for tile in picture.tiles {
@@ -112,16 +214,28 @@ final class TreemapMapView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        let frame = Self.signposter.beginInterval("hover-frame")
         let point = convert(event.locationInWindow, from: nil)
+        trackedCursor = point
         let id = moveHover(to: point)
-        onHoverPoint?(point)
-        onHoverID?(id)
+        positionCard(id: id, cursor: point)
+        CATransaction.flush()
+        Self.signposter.endInterval("hover-frame", frame)
+        if id != lastNotified {
+            lastNotified = id
+            onHoverID?(id)
+        }
     }
 
     override func mouseExited(with event: NSEvent) {
+        trackedCursor = nil
         highlight(id: nil)
+        positionCard(id: nil, cursor: nil)
         CATransaction.flush()
-        onHoverID?(nil)
+        if lastNotified != nil {
+            lastNotified = nil
+            onHoverID?(nil)
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -181,10 +295,11 @@ final class TreemapMapView: NSView {
                     let sizeWidth = Double(tile.sizeText.count) * 6.8
                     if nameWidth + sizeWidth + 10 <= headerAvailable {
                         label.string = "\(tile.name)  \(tile.sizeText)"
+                        label.isWrapped = false
                     } else {
-                        label.string = tile.name
+                        label.string = "\(tile.name)\n\(tile.sizeText)"
+                        label.isWrapped = true
                     }
-                    label.isWrapped = false
                 } else {
                     band.isHidden = true
                     let nameWidth = Double(tile.name.count) * 7.6
@@ -192,8 +307,8 @@ final class TreemapMapView: NSView {
                     let wraps = nameWidth > available && tile.height >= 56
                     let textHeight = wraps ? min(64, max(0, tile.height - 8)) : min(34, max(0, tile.height - 8))
                     label.frame = CGRect(x: 8, y: 6, width: available, height: textHeight)
-                    label.string = tile.height >= 36 ? "\(tile.name)\n\(tile.sizeText)" : tile.name
-                    label.isWrapped = wraps
+                    label.string = "\(tile.name)\n\(tile.sizeText)"
+                    label.isWrapped = true
                 }
                 label.isHidden = !tile.showsLabel || tile.name.isEmpty
                 label.contentsScale = scale

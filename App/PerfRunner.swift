@@ -67,15 +67,7 @@ enum PerfRunner {
         let directoryStore = best.store
         if directoryStore.rootID != 0 {
             let frames = RenderBench.measure(store: directoryStore)
-            report["frames"] = [
-                "hoverP99Ms": frames.hoverP99Ms,
-                "zoomP99Ms": frames.zoomP99Ms,
-                "hoverSamples": frames.hoverSamples,
-                "zoomSamples": frames.zoomSamples,
-                "backingScale": frames.backingScale,
-                "hoverDrawCount": frames.hoverDrawCount,
-                "method": "mouseMoved + highlight layer, no tile redraw"
-            ]
+            report["frames"] = frames.json
         }
 
         if idleSeconds > 0 {
@@ -121,21 +113,13 @@ enum PerfRunner {
         let heldResident = Int(peak.resident)
         scanJSON["peakRSSBytes"] = heldFootprint
         scanJSON["peakResidentBytes"] = heldResident
-        let report: [String: Any] = [
-            "scan": scanJSON,
-            "peakRSSBytes": heldFootprint,
-            "peakResidentBytes": heldResident,
-            "hoverP99Ms": frames.hoverP99Ms,
-            "hoverSamples": frames.hoverSamples,
-            "zoomP99Ms": frames.zoomP99Ms,
-            "zoomSamples": frames.zoomSamples,
-            "layoutMs": frames.layoutMs,
-            "backingScale": frames.backingScale,
-            "hoverDrawCount": frames.hoverDrawCount,
-            "windowPoints": "1440x900",
-            "unlabeledTiles": audit.unlabeled,
-            "visibleTiles": audit.tiles
-        ]
+        var report = frames.json
+        report["scan"] = scanJSON
+        report["peakRSSBytes"] = heldFootprint
+        report["peakResidentBytes"] = heldResident
+        report["windowPoints"] = "1440x900"
+        report["unlabeledTiles"] = audit.unlabeled
+        report["visibleTiles"] = audit.tiles
         let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
         if let out {
             let url = URL(fileURLWithPath: out)
@@ -147,7 +131,7 @@ enum PerfRunner {
         }
     }
 
-    /// Zoom into directories that each hold 50k entries. The p99 has to stay under a frame.
+    /// Zoom into a home folder and its Library, each sitting on 50k hash entries.
     static func runWideZoom(arguments: [String]) {
         let out = value(after: "--out", in: arguments)
         let tree = HomeShapedTree.build(hashDirectories: 50_000, cacheHashes: 50_000, devices: 80)
@@ -155,19 +139,19 @@ enum PerfRunner {
         let widest = 50_000
         let folders = ["Application Support", "Caches"]
         let frames = RenderBench.measureInteraction(
-            store: store, hoverSamples: 40, zoomSamples: 24, width: 1440, height: 900, scale: 2
+            store: store,
+            hoverSamples: 80,
+            zoomSamples: 24,
+            width: 1440,
+            height: 900,
+            scale: 2,
+            zoomIDs: [tree.home, tree.library]
         )
-        let report: [String: Any] = [
-            "zoomP99Ms": frames.zoomP99Ms,
-            "zoomSamples": frames.zoomSamples,
-            "hoverP99Ms": frames.hoverP99Ms,
-            "hoverSamples": frames.hoverSamples,
-            "backingScale": frames.backingScale,
-            "hoverDrawCount": frames.hoverDrawCount,
-            "wideChildren": widest,
-            "wideDirectories": folders.count,
-            "items": store.liveNodeCount
-        ]
+        var report = frames.json
+        report["wideChildren"] = widest
+        report["wideDirectories"] = folders.count
+        report["items"] = store.liveNodeCount
+        report["zoomTargets"] = ["home", "library"]
         let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
         if let out {
             let url = URL(fileURLWithPath: out)
@@ -286,13 +270,35 @@ enum PerfRunner {
 @MainActor
 enum RenderBench {
     struct Result {
+        var hoverP50Ms: Double
         var hoverP99Ms: Double
+        var hoverFrameP50Ms: Double
+        var hoverFrameP99Ms: Double
+        var zoomP50Ms: Double
         var zoomP99Ms: Double
         var hoverSamples: Int
         var zoomSamples: Int
         var layoutMs: Double = 0
         var backingScale: Double = 2
         var hoverDrawCount: Int = 0
+
+        var json: [String: Any] {
+            [
+                "hoverP50Ms": hoverP50Ms,
+                "hoverP99Ms": hoverP99Ms,
+                "hoverFrameP50Ms": hoverFrameP50Ms,
+                "hoverFrameP99Ms": hoverFrameP99Ms,
+                "zoomP50Ms": zoomP50Ms,
+                "zoomP99Ms": zoomP99Ms,
+                "hoverSamples": hoverSamples,
+                "hoverFrameSamples": hoverSamples,
+                "zoomSamples": zoomSamples,
+                "layoutMs": layoutMs,
+                "backingScale": backingScale,
+                "hoverDrawCount": hoverDrawCount,
+                "method": "mouseMoved to rendered highlight and card at 2x, signpost hover-present"
+            ]
+        }
     }
 
     static func measure(store: NodeStore) -> Result {
@@ -300,13 +306,15 @@ enum RenderBench {
     }
 
     /// Real mouse-moved events on a 2x layer-backed view. Hover must not redraw the tile bitmap.
+    /// `hoverP99Ms` is the handler. `hoverFrameP99Ms` includes rasterizing the highlight and card.
     static func measureInteraction(
         store: NodeStore,
         hoverSamples: Int = 525,
         zoomSamples: Int = 40,
         width: Double = 1440,
         height: Double = 900,
-        scale: CGFloat = 2
+        scale: CGFloat = 2,
+        zoomIDs: [UInt32] = []
     ) -> Result {
         let layoutStarted = CACurrentMediaTime()
         let model = MapPicture.make(
@@ -330,6 +338,9 @@ enum RenderBench {
         )
         window.contentView = view
         view.layoutSubtreeIfNeeded()
+        view.cardCopy = { _ in
+            HoverCardCopy(title: "Library", path: "~/Library/Caches", size: "12.4 GB", meta: "1.4% of disk · 8.0% of used")
+        }
         autoreleasepool {
             view.show(picture: model, scheme: .light)
         }
@@ -348,31 +359,50 @@ enum RenderBench {
                 ))
             }
         }
-        var hoverTimes: [Double] = []
-        let samples = hoverSamples
-        hoverTimes.reserveCapacity(samples)
-        for sample in 0..<samples {
-            let point = points[sample % points.count]
+        func event(at point: CGPoint, number: Int) -> NSEvent? {
             let windowPoint = view.convert(NSPoint(x: point.x, y: point.y), to: nil)
-            guard let event = NSEvent.mouseEvent(
+            return NSEvent.mouseEvent(
                 with: .mouseMoved,
                 location: windowPoint,
                 modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber,
                 context: nil,
-                eventNumber: sample,
+                eventNumber: number,
                 clickCount: 0,
                 pressure: 0
-            ) else { continue }
-            let start = CACurrentMediaTime()
-            view.mouseMoved(with: event)
-            hoverTimes.append((CACurrentMediaTime() - start) * 1000)
+            )
+        }
+        for sample in 0..<30 {
+            if let warmup = event(at: points[sample % points.count], number: sample) {
+                view.mouseMoved(with: warmup)
+                view.renderHoverFrame()
+            }
+        }
+        view.drawRects.removeAll()
+
+        var hoverTimes: [Double] = []
+        var frameTimes: [Double] = []
+        let samples = hoverSamples
+        hoverTimes.reserveCapacity(samples)
+        frameTimes.reserveCapacity(samples)
+        for sample in 0..<samples {
+            let point = points[sample % points.count]
+            guard let moved = event(at: point, number: sample + 30) else { continue }
+            let present = TreemapMapView.signposter.beginInterval("hover-present")
+            let frameStart = CACurrentMediaTime()
+            view.mouseMoved(with: moved)
+            let handlerMs = (CACurrentMediaTime() - frameStart) * 1000
+            view.renderHoverFrame()
+            let frameMs = (CACurrentMediaTime() - frameStart) * 1000
+            TreemapMapView.signposter.endInterval("hover-present", present)
+            hoverTimes.append(handlerMs)
+            frameTimes.append(frameMs)
         }
         let hoverDrawCount = view.drawRects.count
 
         let children = store.children(of: store.rootID).filter { store.isDirectory($0) }
-        let targets = children.isEmpty ? [store.rootID] : children
+        let targets = zoomIDs.isEmpty ? (children.isEmpty ? [store.rootID] : children) : zoomIDs
         var zoomTimes: [Double] = []
         zoomTimes.reserveCapacity(zoomSamples)
         for sample in 0..<zoomSamples {
@@ -394,7 +424,11 @@ enum RenderBench {
         }
         window.orderOut(nil)
         return Result(
+            hoverP50Ms: percentile(hoverTimes, 0.50),
             hoverP99Ms: percentile(hoverTimes, 0.99),
+            hoverFrameP50Ms: percentile(frameTimes, 0.50),
+            hoverFrameP99Ms: percentile(frameTimes, 0.99),
+            zoomP50Ms: percentile(zoomTimes, 0.50),
             zoomP99Ms: percentile(zoomTimes, 0.99),
             hoverSamples: hoverTimes.count,
             zoomSamples: zoomTimes.count,

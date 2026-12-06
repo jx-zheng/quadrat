@@ -118,6 +118,7 @@ public struct TreemapLayout: Equatable, Sendable {
         layout.absorbSingleChildFolders(store: store)
         layout.fillEmptyHeaders(store: store)
         layout.ensureEveryVisibleTileIsLabelled(store: store)
+        layout.collapseEmptyHeaders(store: store)
         layout.index = TileGrid.build(nodes: layout.nodes, root: layout.root)
         return layout
     }
@@ -215,9 +216,9 @@ public struct TreemapLayout: Equatable, Sendable {
             guard store.isDirectory(node.id) else { continue }
             let hasChild = Int(node.id) < store.firstChild.count && store.firstChild[Int(node.id)] != 0
             guard hasChild else { continue }
-            let header = max(node.header, 18)
-            guard node.height > header + options.minTileHeight else { continue }
             guard node.width >= options.minTileWidth * 2, node.height >= options.minTileHeight * 2 else { continue }
+            let header = headerHeight(for: nodes[index].label, bytes: node.sizeBytes, width: node.width, height: node.height)
+            guard header > 0 else { continue }
             if !labelFits(name: nodes[index].label, bytes: node.sizeBytes, width: node.width, height: node.height, header: header) {
                 let leafName = store.name(of: node.id)
                 guard labelFits(name: leafName, bytes: node.sizeBytes, width: node.width, height: node.height, header: header) else { continue }
@@ -242,7 +243,8 @@ public struct TreemapLayout: Equatable, Sendable {
             if node.showsLabel, labelFits(name: node.label, bytes: node.sizeBytes, width: node.width, height: node.height, header: node.header) {
                 continue
             }
-            let candidates = [node.label, node.headerTitle, store.name(of: node.id)].filter { !$0.isEmpty }
+            let candidates = [node.label, node.headerTitle, store.name(of: node.id)]
+                .filter { !$0.isEmpty && !OpaqueName.isHashOrUUID($0) }
             var fixed = false
             for name in candidates {
                 if labelFits(name: name, bytes: node.sizeBytes, width: node.width, height: node.height, header: node.header) {
@@ -269,6 +271,45 @@ public struct TreemapLayout: Equatable, Sendable {
             nodes[index].height = 0
             nodes[index].showsLabel = false
             nodes[index].childCount = 0
+        }
+    }
+
+    /// A header with nothing drawn inside it is a blank slab. Drop the band and
+    /// label the tile itself, so Users/Library and AssetsV2 never render empty.
+    private mutating func collapseEmptyHeaders(store: NodeStore) {
+        for index in nodes.indices {
+            let node = nodes[index]
+            guard node.depth > 0, node.width > 1, node.height > 1, node.header > 0 else { continue }
+            var visible = 0
+            if node.childCount > 0 {
+                let start = node.childStart
+                let end = start + node.childCount
+                if start >= 0, end <= childIndex.count {
+                    for slot in start..<end {
+                        let child = childIndex[slot]
+                        if nodes.indices.contains(child), nodes[child].width > 1, nodes[child].height > 1 {
+                            visible += 1
+                        }
+                    }
+                }
+            }
+            guard visible == 0 else { continue }
+            nodes[index].header = 0
+            nodes[index].childCount = 0
+            let kind = store.kind(node.id).legendTitle
+            let candidates = [node.label, node.headerTitle, store.name(of: node.id), kind]
+            var labeled = false
+            for name in candidates where !name.isEmpty && !OpaqueName.isHashOrUUID(name) {
+                if labelFits(name: name, bytes: node.sizeBytes, width: node.width, height: node.height, header: 0) {
+                    nodes[index].label = name
+                    nodes[index].showsLabel = true
+                    labeled = true
+                    break
+                }
+            }
+            if !labeled {
+                nodes[index].showsLabel = false
+            }
         }
     }
 
@@ -325,10 +366,10 @@ public struct TreemapLayout: Equatable, Sendable {
         } else if remainder {
             leafName = "\(max(foldedCount, 1)) smaller items"
         } else {
-            leafName = store.name(of: leaf)
+            leafName = Self.readableLeaf(store: store, leaf: leaf, chain: chain)
         }
-        // The full chain is the breadcrumb. On the tile it is used only when it fits;
-        // otherwise the leaf name is what gets drawn.
+        // The full chain is the breadcrumb. On the tile it is used only when the
+        // whole line fits; otherwise the leaf name (Docker.raw, not the wrappers) is drawn.
         let labelName: String
         if !chain.title.isEmpty, labelFits(name: chain.title, bytes: sizeBytes, width: width, height: height, header: 0) {
             labelName = chain.title
@@ -398,8 +439,8 @@ public struct TreemapLayout: Equatable, Sendable {
             let node = nodes[index]
             if BundleLeaf.isLeaf(store.name(of: node.id)) { continue }
             guard node.width >= options.minTileWidth * 2, node.height >= options.minTileHeight * 2 else { continue }
-            let header = 18.0
-            guard node.height > header + options.minTileHeight else { continue }
+            let header = headerHeight(for: nodes[index].label, bytes: node.sizeBytes, width: node.width, height: node.height)
+            guard header > 0, node.height > header + options.minTileHeight else { continue }
             if !labelFits(name: nodes[index].label, bytes: node.sizeBytes, width: node.width, height: node.height, header: header) {
                 let leafName = store.name(of: node.id)
                 guard labelFits(name: leafName, bytes: node.sizeBytes, width: node.width, height: node.height, header: header) else { continue }
@@ -483,6 +524,30 @@ public struct TreemapLayout: Equatable, Sendable {
             )
         }
         return current
+    }
+
+    /// Hash and UUID leaves show as the nearest real folder, never as the generated id.
+    private static func readableLeaf(store: NodeStore, leaf: UInt32, chain: ChainCollapse.Chain) -> String {
+        let raw = store.name(of: leaf)
+        if !raw.isEmpty, !store.flags(leaf).contains(.opaqueName), !OpaqueName.isHashOrUUID(raw) {
+            return raw
+        }
+        if let named = chain.names.last(where: { !$0.isEmpty && !OpaqueName.isHashOrUUID($0) && $0 != raw }) {
+            return named
+        }
+        let kind = store.kind(leaf).legendTitle
+        return kind.isEmpty ? raw : kind
+    }
+
+    /// 18 pt when the name and size share a line, 34 pt when the size needs its own line.
+    private func headerHeight(for name: String, bytes: UInt64, width: Double, height: Double) -> Double {
+        if labelFits(name: name, bytes: bytes, width: width, height: height, header: 18), height > 18 + options.minTileHeight {
+            return 18
+        }
+        if labelFits(name: name, bytes: bytes, width: width, height: height, header: 34), height > 34 + options.minTileHeight {
+            return 34
+        }
+        return 0
     }
 
     private func labelFits(name: String, bytes: UInt64, width: Double, height: Double, header: Double) -> Bool {
@@ -590,7 +655,7 @@ public struct TreemapLayout: Equatable, Sendable {
             if weight <= 0 { return }
             total += weight
             let isDir = store.isDirectory(child)
-            if OpaqueName.isHashOrUUID(store.name(of: child)) {
+            if store.flags(child).contains(.opaqueName) {
                 if isDir {
                     dirTailCount += 1
                     dirTailBytes += weight
@@ -740,11 +805,21 @@ public struct TreemapLayout: Equatable, Sendable {
             filesBytes = 0
             boxes = lay()
         }
-        // Never return a box whose label does not fit. Drop it and fill the rect with the rest.
-        guard boxes.allSatisfy(fits) else {
-            return Covered(boxes: [], foldCount: 0, foldBytes: 0, filesCount: 0, filesBytes: 0)
+        if boxes.allSatisfy(fits) {
+            return Covered(boxes: boxes, foldCount: foldCount, foldBytes: foldBytes, filesCount: filesCount, filesBytes: filesBytes)
         }
-        return Covered(boxes: boxes, foldCount: foldCount, foldBytes: foldBytes, filesCount: filesCount, filesBytes: filesBytes)
+        // Nothing readable at this cut. One labelled fold fills the rect so the
+        // parent does not turn into an empty header.
+        let folded = ranked.count + foldCount + filesCount
+        let bytes = ranked.reduce(0.0) { $0 + $1.weight } + foldBytes + filesBytes
+        let name = "\(max(folded, 1)) smaller items"
+        if folded > 0, labelFits(name: name, bytes: UInt64(max(0, bytes.rounded())), width: width, height: height, header: 0) {
+            return Covered(
+                boxes: [LayoutBox(id: TileFold.remainderID(parent: parent), x: x, y: y, width: width, height: height)],
+                foldCount: folded, foldBytes: bytes, filesCount: 0, filesBytes: 0
+            )
+        }
+        return Covered(boxes: [], foldCount: 0, foldBytes: 0, filesCount: 0, filesBytes: 0)
     }
 
     private struct Gathered {

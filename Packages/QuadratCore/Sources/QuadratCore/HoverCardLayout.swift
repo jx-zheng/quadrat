@@ -28,10 +28,17 @@ public enum HoverCardLayout {
         public func intersects(_ other: Rect) -> Bool {
             minX < other.maxX && maxX > other.minX && minY < other.maxY && maxY > other.minY
         }
+
+        public func overlapArea(with other: Rect) -> Double {
+            let width = min(maxX, other.maxX) - max(minX, other.minX)
+            let height = min(maxY, other.maxY) - max(minY, other.minY)
+            guard width > 0, height > 0 else { return 0 }
+            return width * height
+        }
     }
 
     /// Top-left of the card. Prefers 16 pt below-right of the cursor, flips at the
-    /// window edge, and never covers the hovered tile.
+    /// window edge, and does not cover the hovered tile when any on-screen spot is free.
     public static func origin(
         cursorX: Double,
         cursorY: Double,
@@ -41,67 +48,93 @@ public enum HoverCardLayout {
         cardWidth: Double = cardWidth,
         cardHeight: Double = cardHeight
     ) -> (x: Double, y: Double) {
-        var x = cursorX + offset
-        var y = cursorY + offset
-        var card = Rect(x: x, y: y, width: cardWidth, height: cardHeight)
+        let limitX = boundsWidth - padding - cardWidth
+        let limitY = boundsHeight - padding - cardHeight
 
-        if card.intersects(tile) {
-            // Prefer just outside the tile, still below-right of the cursor when that fits.
-            let right = tile.maxX + offset
-            let below = tile.maxY + offset
-            let left = tile.minX - offset - cardWidth
-            let above = tile.minY - offset - cardHeight
-            let candidates: [(Double, Double)] = [
-                (right, cursorY + offset),
-                (cursorX + offset, below),
-                (right, below),
-                (left, cursorY + offset),
-                (cursorX + offset, above),
-                (left, below),
-                (right, above),
-                (left, above)
-            ]
-            if let pick = candidates.first(where: { cx, cy in
-                let probe = Rect(x: cx, y: cy, width: cardWidth, height: cardHeight)
-                return !probe.intersects(tile)
-                    && cx >= padding
-                    && cy >= padding
-                    && cx + cardWidth <= boundsWidth - padding
-                    && cy + cardHeight <= boundsHeight - padding
-            }) {
-                x = pick.0
-                y = pick.1
-                card = Rect(x: x, y: y, width: cardWidth, height: cardHeight)
-            } else if let pick = candidates.first(where: { cx, cy in
-                !Rect(x: cx, y: cy, width: cardWidth, height: cardHeight).intersects(tile)
-            }) {
-                x = pick.0
-                y = pick.1
-                card = Rect(x: x, y: y, width: cardWidth, height: cardHeight)
-            }
+        func misses(_ x: Double, _ y: Double) -> Bool {
+            !Rect(x: x, y: y, width: cardWidth, height: cardHeight).intersects(tile)
+        }
+        func onScreen(_ x: Double, _ y: Double) -> Bool {
+            x >= padding - 0.01 && y >= padding - 0.01 && x <= limitX + 0.01 && y <= limitY + 0.01
+        }
+        func accept(_ x: Double, _ y: Double) -> (Double, Double)? {
+            guard limitX >= padding, limitY >= padding, onScreen(x, y), misses(x, y) else { return nil }
+            return (x, y)
         }
 
-        let maxX = max(padding, boundsWidth - padding - cardWidth)
-        let maxY = max(padding, boundsHeight - padding - cardHeight)
-        x = min(max(padding, x), maxX)
-        y = min(max(padding, y), maxY)
-
-        // Clamping can slide the card back over the tile; nudge out again if there is room.
-        card = Rect(x: x, y: y, width: cardWidth, height: cardHeight)
-        if card.intersects(tile) {
-            if tile.maxX + offset + cardWidth <= boundsWidth - padding {
-                x = tile.maxX + offset
-            } else if tile.minX - offset - cardWidth >= padding {
-                x = tile.minX - offset - cardWidth
-            }
-            if tile.maxY + offset + cardHeight <= boundsHeight - padding {
-                y = tile.maxY + offset
-            } else if tile.minY - offset - cardHeight >= padding {
-                y = tile.minY - offset - cardHeight
-            }
-            x = min(max(padding, x), maxX)
-            y = min(max(padding, y), maxY)
+        // Below-right of the pointer, then flip the axis that would leave the window.
+        let raw: [(Double, Double)] = [
+            (cursorX + offset, cursorY + offset),
+            (cursorX - offset - cardWidth, cursorY + offset),
+            (cursorX + offset, cursorY - offset - cardHeight),
+            (cursorX - offset - cardWidth, cursorY - offset - cardHeight)
+        ]
+        for candidate in raw {
+            if let placed = accept(candidate.0, candidate.1) { return placed }
         }
-        return (x, y)
+        for candidate in raw {
+            let x = min(max(padding, candidate.0), max(padding, limitX))
+            let y = min(max(padding, candidate.1), max(padding, limitY))
+            if let placed = accept(x, y) { return placed }
+        }
+
+        // Just outside the tile, still biased toward the cursor.
+        let beside: [(Double, Double)] = [
+            (tile.maxX + offset, cursorY + offset),
+            (tile.minX - offset - cardWidth, cursorY + offset),
+            (cursorX + offset, tile.maxY + offset),
+            (cursorX + offset, tile.minY - offset - cardHeight),
+            (tile.maxX + offset, tile.maxY + offset),
+            (tile.minX - offset - cardWidth, tile.maxY + offset),
+            (tile.maxX + offset, tile.minY - offset - cardHeight),
+            (tile.minX - offset - cardWidth, tile.minY - offset - cardHeight),
+            (tile.maxX + offset, tile.minY),
+            (tile.minX - offset - cardWidth, tile.minY),
+            (tile.minX, tile.maxY + offset),
+            (tile.maxX - cardWidth, tile.maxY + offset),
+            (tile.minX, tile.minY - offset - cardHeight),
+            (tile.maxX - cardWidth, tile.minY - offset - cardHeight)
+        ]
+        for candidate in beside {
+            let x = min(max(padding, candidate.0), max(padding, limitX))
+            let y = min(max(padding, candidate.1), max(padding, limitY))
+            if let placed = accept(x, y) { return placed }
+        }
+
+        // Any in-window slot that misses the tile. Prefer the point closest to below-right of the cursor.
+        if limitX >= padding, limitY >= padding {
+            let preferredX = cursorX + offset
+            let preferredY = cursorY + offset
+            var best: (Double, Double, Double)?
+            let steps = 16
+            for row in 0...steps {
+                for column in 0...steps {
+                    let x = padding + (limitX - padding) * Double(column) / Double(steps)
+                    let y = padding + (limitY - padding) * Double(row) / Double(steps)
+                    guard misses(x, y) else { continue }
+                    let dx = x - preferredX
+                    let dy = y - preferredY
+                    let score = dx * dx + dy * dy
+                    if best == nil || score < best!.2 {
+                        best = (x, y, score)
+                    }
+                }
+            }
+            if let best { return (best.0, best.1) }
+        }
+
+        // The tile covers every on-screen card. Use the corner farthest from the cursor.
+        let corners = [
+            (padding, padding),
+            (max(padding, limitX), padding),
+            (padding, max(padding, limitY)),
+            (max(padding, limitX), max(padding, limitY))
+        ]
+        let ranked = corners.sorted { lhs, rhs in
+            let ld = (lhs.0 - cursorX) * (lhs.0 - cursorX) + (lhs.1 - cursorY) * (lhs.1 - cursorY)
+            let rd = (rhs.0 - cursorX) * (rhs.0 - cursorX) + (rhs.1 - cursorY) * (rhs.1 - cursorY)
+            return ld > rd
+        }
+        return ranked[0]
     }
 }

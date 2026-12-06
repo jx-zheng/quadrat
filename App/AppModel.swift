@@ -424,6 +424,19 @@ final class AppModel: ObservableObject {
         return store.name(of: id)
     }
 
+    func hoverCopy(for id: UInt32) -> HoverCardCopy {
+        let bytes = nodeBytes(id)
+        let capacity = activeVolume?.capacity ?? 0
+        let used = activeVolume?.used ?? nodeBytes(store.rootID)
+        let items = store.isDirectory(id) ? "\(ByteFormat.grouped(UInt64(store.itemCount[Int(id)]))) items" : "file"
+        return HoverCardCopy(
+            title: displayName(of: id),
+            path: TileFold.isRemainder(id) ? "Items too small to draw on their own" : path(of: id),
+            size: ByteFormat.bytes(bytes),
+            meta: "\(ByteFormat.percent(bytes, of: capacity)) of disk · \(ByteFormat.percent(bytes, of: used)) of used · \(items)"
+        )
+    }
+
     func installKeyMonitor() {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in

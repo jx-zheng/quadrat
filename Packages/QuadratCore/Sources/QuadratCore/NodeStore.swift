@@ -19,6 +19,8 @@ public struct NodeFlags: OptionSet, Equatable, Sendable {
     /// Children were dropped. The size and item count are the whole subtree.
     /// Zooming re-lists the folder from disk.
     public static let collapsed = NodeFlags(rawValue: 1 << 11)
+    /// The file name is a hash, UUID, or other generated id. Layout must not draw it.
+    public static let opaqueName = NodeFlags(rawValue: 1 << 12)
 }
 
 public enum SizeMetric: String, Equatable, Hashable, Sendable {
@@ -143,6 +145,9 @@ public struct NodeStore: Equatable, Sendable {
         }
         if logicalBytes > allocBytes + allocBytes / 20 {
             flagsRaw[Int(id)] |= NodeFlags.sparse.rawValue
+        }
+        if OpaqueName.isHashOrUUID(name) {
+            flagsRaw[Int(id)] |= NodeFlags.opaqueName.rawValue
         }
         return id
     }

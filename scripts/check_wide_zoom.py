@@ -9,7 +9,9 @@ import sys
 def main() -> None:
     report = json.load(open(sys.argv[1]))
     print(
-        f"wide zoom p99 {report['zoomP99Ms']:.3f} ms n={report['zoomSamples']} "
+        f"wide zoom p50 {report.get('zoomP50Ms', 0):.3f} ms "
+        f"p99 {report['zoomP99Ms']:.3f} ms n={report['zoomSamples']} "
+        f"targets {report.get('zoomTargets')} "
         f"children {report['wideChildren']} dirs {report['wideDirectories']}"
     )
     assert report["wideChildren"] >= 50_000
