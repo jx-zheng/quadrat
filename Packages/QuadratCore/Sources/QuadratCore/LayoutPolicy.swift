@@ -246,10 +246,22 @@ public enum LabelFit {
         if parts.count >= 3 {
             options.insert("\(parts[0]) / … / \(parts[parts.count - 1])", at: 0)
         }
+        if let token = runtimeTitle(name), !options.contains(token) {
+            options.insert(token, at: 0)
+        }
         if let prefix = readablePrefix(name), !options.contains(prefix) {
             options.append(prefix)
         }
         return options
+    }
+
+    /// `com_apple_MobileAsset_appleTVOSSimulatorRuntime` is the header `tvOS`.
+    /// A Cryptex file keeps its own name.
+    public static func runtimeTitle(_ name: String) -> String? {
+        let lower = name.lowercased()
+        guard lower.contains("mobileasset"), !lower.contains("cryptex"), !name.contains(".") else { return nil }
+        let pieces = name.split(whereSeparator: { $0 == "-" || $0 == "_" }).map(String.init)
+        return productToken(in: pieces)
     }
 
     /// Drops a long alphanumeric tail after `-` or `_`. The kept piece is a whole token.
@@ -257,7 +269,9 @@ public enum LabelFit {
     private static func readablePrefix(_ name: String) -> String? {
         let pieces = name.split(whereSeparator: { $0 == "-" || $0 == "_" }).map(String.init)
         guard pieces.count >= 2 else { return nil }
-        if name.contains("OS") || name.contains("os"), let product = productToken(in: pieces) {
+        let lower = name.lowercased()
+        if !lower.contains("cryptex"), !name.contains("."),
+           (name.contains("OS") || name.contains("os")), let product = productToken(in: pieces) {
             return product
         }
         let kept = pieces.filter { piece in

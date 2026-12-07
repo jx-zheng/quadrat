@@ -1494,10 +1494,50 @@ final class SimulatorDeviceNameTests: XCTestCase {
             let drawn = LabelFit.render(
                 name: name, sizeText: "15.0 GB", tileWidth: 280, tileHeight: 80, header: 0
             )
+            let wide = LabelFit.render(
+                name: name, sizeText: "14.2 GB", tileWidth: 900, tileHeight: 180, header: 0
+            )
+            let wideShown = wide?.nameLines.joined(separator: " ") ?? ""
+            let expected = token == "tvos" ? "tvOS" : token == "watchos" ? "watchOS" : token == "xros" ? "xrOS" : "iOS"
+            XCTAssertEqual(wideShown, expected, name)
             let shown = drawn?.nameLines.joined() ?? ""
             XCTAssertFalse(shown == "com-apple" || shown.hasPrefix("com-apple"), "\(name) -> \(shown)")
             XCTAssertTrue(shown.lowercased().contains(token), "\(name) -> \(shown)")
         }
+    }
+
+    func testNestedRuntimeDrawsCryptexAndVersion() {
+        var store = NodeStore()
+        func dir(_ parent: UInt32, _ name: String) -> UInt32 {
+            store.addNode(parent: parent, name: name, allocBytes: 0, logicalBytes: 0, kind: .system, flags: .directory)
+        }
+        func file(_ parent: UInt32, _ name: String, _ gb: Double) {
+            let bytes = UInt64(gb * 1_000_000_000)
+            _ = store.addNode(parent: parent, name: name, allocBytes: bytes, logicalBytes: bytes, kind: .system, flags: [])
+        }
+        let root = store.addRoot(name: "Macintosh HD", kind: .system)
+        let assets = dir(root, "AssetsV2")
+        for (folder, image, gb) in [
+            ("com_apple_MobileAsset_watchOSSimulatorRuntime", "watchOSSimulatorRuntime_Cryptex.dmg", 15.0),
+            ("com_apple_MobileAsset_appleTVOSSimulatorRuntime", "tvOSSimulatorRuntime_Cryptex.dmg", 14.2),
+        ] {
+            let runtime = dir(assets, folder)
+            let nested = dir(dir(runtime, "AssetData"), "047-hash")
+            file(nested, image, gb * 0.6)
+            file(nested, "version.plist", gb * 0.25)
+            file(nested, "Restore.plist", gb * 0.15)
+        }
+        store.recomputeAll()
+        let layout = TreemapLayout.build(
+            store: store, rootID: root, width: 1440, height: 900,
+            options: .browsing(metric: .allocated, zoomed: false)
+        )
+        let labels = layout.nodes.filter { $0.width > 1 && $0.showsLabel }.map(\.label)
+        XCTAssertTrue(labels.contains("watchOS"), "labels \(labels)")
+        XCTAssertTrue(labels.contains("tvOS"), "labels \(labels)")
+        XCTAssertGreaterThanOrEqual(labels.filter { $0.contains("Cryptex") }.count, 2, "labels \(labels)")
+        XCTAssertTrue(labels.contains { $0.contains("version.plist") }, "labels \(labels)")
+        XCTAssertFalse(labels.contains { $0.contains("com_apple_MobileAsset_appleTV") }, "labels \(labels)")
     }
 }
 

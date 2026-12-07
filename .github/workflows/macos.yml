@@ -118,7 +118,7 @@ jobs:
           python3 -m json.tool /tmp/quadrat-perf/perf.json >/dev/null
           python3 scripts/check_main_perf.py /tmp/quadrat-perf/perf.json
           python3 scripts/check_process_memory.py /tmp/quadrat-perf/time.txt
-          rm -rf /tmp/quadrat-synth
+          rm -rf /tmp/quadrat-synth /tmp/quadrat-synth-templates
 
       - name: Leaks
         if: always()
@@ -188,6 +188,9 @@ jobs:
       - name: Volume, home, and drill snapshots
         if: always()
         run: |
+          # The perf tree is 5,000 directories under /tmp. Left in place it is an 89.9 GB
+          # "5000 smaller items" fold on the volume screenshots.
+          rm -rf /tmp/quadrat-synth /tmp/quadrat-synth-templates
           mkdir -p /tmp/quadrat-volume
           /usr/bin/time -l "${{ steps.app.outputs.bin }}" --snapshot-suite /tmp/quadrat-volume \
             > /tmp/quadrat-volume/stdout.txt 2> /tmp/quadrat-volume/time.txt \

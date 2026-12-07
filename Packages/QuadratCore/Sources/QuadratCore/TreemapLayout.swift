@@ -275,7 +275,7 @@ public struct TreemapLayout: Equatable, Sendable {
                 var label = nodes[index].label
                 var header = headerHeight(for: label, bytes: node.sizeBytes, width: node.width, height: node.height)
                 if header == 0 {
-                    label = store.name(of: node.id)
+                    label = LabelFit.runtimeTitle(store.name(of: node.id)) ?? store.name(of: node.id)
                     header = headerHeight(for: label, bytes: node.sizeBytes, width: node.width, height: node.height)
                 }
                 if header == 0, node.height > 80,
@@ -482,13 +482,17 @@ public struct TreemapLayout: Equatable, Sendable {
             leafName = "\(max(foldedCount, 1)) files"
         } else if remainder {
             leafName = "\(max(foldedCount, 1)) smaller items"
+        } else if let token = LabelFit.runtimeTitle(store.name(of: leaf)) {
+            leafName = token
         } else {
             leafName = Self.readableLeaf(store: store, leaf: leaf, chain: chain, metric: options.metric)
         }
         // The full chain is the breadcrumb. On the tile it is used only when the
         // whole line fits; otherwise the leaf name (Docker.raw, not the wrappers) is drawn.
         let labelName: String
-        if !chain.title.isEmpty, labelFits(name: chain.title, bytes: sizeBytes, width: width, height: height, header: 0) {
+        if let token = (chain.names + [store.name(of: leaf)]).compactMap({ LabelFit.runtimeTitle($0) }).first {
+            labelName = token
+        } else if !chain.title.isEmpty, labelFits(name: chain.title, bytes: sizeBytes, width: width, height: height, header: 0) {
             labelName = chain.title
         } else {
             labelName = leafName
@@ -940,6 +944,29 @@ public struct TreemapLayout: Equatable, Sendable {
         keepLargest(&foldedFiles, limit: 64)
         pull(&foldedDirs, bytes: &dirTailBytes, count: &dirTailCount)
         pull(&foldedFiles, bytes: &fileTailBytes, count: &fileTailCount)
+        let folderName = store.name(of: id)
+        if folderName.contains("MobileAsset") || folderName.contains("SimulatorRuntime") {
+            let pins = runtimePins(store: store, id: id)
+            let hasCryptex = pins.contains { store.name(of: $0.id).lowercased().contains("cryptex") }
+            let hasVersion = pins.contains { store.name(of: $0.id).lowercased() == "version.plist" }
+            if hasCryptex && hasVersion {
+                let pinBytes = pins.reduce(0.0) { $0 + $1.weight }
+                let parentBytes = Double(store.bytes(id, options.metric))
+                opened = pins
+                let rest = max(0, parentBytes - pinBytes)
+                if rest > 1 {
+                    dirTailCount = 1
+                    dirTailBytes = rest
+                } else {
+                    dirTailCount = 0
+                    dirTailBytes = 0
+                }
+                fileTailCount = 0
+                fileTailBytes = 0
+                foldedDirs = []
+                foldedFiles = []
+            }
+        }
         return Packed(
             named: opened,
             filesCount: fileTailCount,
@@ -949,6 +976,27 @@ public struct TreemapLayout: Equatable, Sendable {
             foldedDirs: foldedDirs,
             foldedFiles: foldedFiles
         )
+    }
+
+    /// Cryptex and version.plist live a few folders under the runtime. They are the tiles.
+    private func runtimePins(store: NodeStore, id: UInt32) -> [Squarify.Item] {
+        var pins: [Squarify.Item] = []
+        func walk(_ node: UInt32, _ depth: Int) {
+            if depth > 5 || pins.count >= 4 { return }
+            store.forEachChild(node) { child in
+                let lower = store.name(of: child).lowercased()
+                if !store.isDirectory(child), lower.contains("cryptex") || lower == "version.plist" {
+                    let weight = Double(store.bytes(child, options.metric))
+                    if weight > 0, !pins.contains(where: { $0.id == child }) {
+                        pins.append(Squarify.Item(id: child, weight: weight))
+                    }
+                } else if store.isDirectory(child) {
+                    walk(child, depth + 1)
+                }
+            }
+        }
+        walk(id, 0)
+        return pins
     }
 
     private static let wrapperNames: Set<String> = [

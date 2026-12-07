@@ -234,7 +234,9 @@ enum SnapshotRunner {
         // The output directory is named "volume", so match the file, not the folder.
         // Home and the drill are different pictures.
         if context.hasPrefix("volume-") && !context.contains("drill") {
-            return requireNoLargeSlabs(model, context: context)
+            let slabs = requireNoLargeSlabs(model, context: context)
+            let runtimes = requireRuntimeChildren(model, context: context)
+            return slabs && runtimes
         }
         return true
     }
@@ -258,6 +260,11 @@ enum SnapshotRunner {
             // A file-sized tile that carries its own name is the content. A slab is a
             // large body with no name of its own and no labelled child inside it, which
             // is how a collapsed chain ("Caches / dyld / 24H232") still reads.
+            if parentFillingFold(tile, in: tiles) {
+                found += 1
+                FileHandle.standardError.write(Data("filling fold \(tile.name) \(Int(tile.width))x\(Int(tile.height)) in \(context)\n".utf8))
+                continue
+            }
             let namedTile = tile.showsLabel && !tile.name.isEmpty && !tile.name.contains(" / ")
             if namedTile { continue }
             let bodyTop = tile.y + max(0, tile.header)
@@ -279,6 +286,61 @@ enum SnapshotRunner {
         if found > 0 { return false }
         FileHandle.standardError.write(Data("slabs 0 in \(context)\n".utf8))
         return true
+    }
+
+    /// A `N smaller items` tile that is the parent's body. A named fold used to skip this check.
+    private static func parentFillingFold(_ tile: TileDraw, in tiles: [TileDraw]) -> Bool {
+        guard tile.isRemainder || tile.name.range(of: #"^\d+ smaller items$"#, options: .regularExpression) != nil else {
+            return false
+        }
+        let area = tile.width * tile.height
+        var parentArea = Double.greatestFiniteMagnitude
+        var found = false
+        for other in tiles where other.id != tile.id {
+            let contains = tile.x >= other.x - 1
+                && tile.y >= other.y - 1
+                && tile.x + tile.width <= other.x + other.width + 1
+                && tile.y + tile.height <= other.y + other.height + 1
+                && other.width * other.height > area + 1
+            if contains, other.width * other.height < parentArea {
+                parentArea = other.width * other.height
+                found = true
+            }
+        }
+        return found && area >= parentArea * 0.85
+    }
+
+    /// watchOS and tvOS each draw Cryptex.dmg and version.plist, and the tvOS header is `tvOS`.
+    private static func requireRuntimeChildren(_ model: AppModel, context: String) -> Bool {
+        let drawn = model.picture.tiles.compactMap { tile -> String? in
+            guard tile.showsLabel, tile.width > 1, tile.height > 1 else { return nil }
+            if let rendered = LabelFit.render(
+                name: tile.name,
+                sizeText: tile.sizeText,
+                tileWidth: tile.width,
+                tileHeight: tile.height,
+                header: tile.header
+            ) {
+                return rendered.nameLines.joined(separator: " ")
+            }
+            return tile.name
+        }
+        var ok = true
+        func require(_ label: String, _ test: (String) -> Bool) {
+            if !drawn.contains(where: test) {
+                ok = false
+                FileHandle.standardError.write(Data("missing \(label) in \(context): \(drawn)\n".utf8))
+            }
+        }
+        require("watchOS header") { $0 == "watchOS" }
+        require("tvOS header") { $0 == "tvOS" }
+        require("Cryptex") { $0.contains("Cryptex") }
+        require("version.plist") { $0.contains("version.plist") }
+        if drawn.filter({ $0.contains("Cryptex") }).count < 2 {
+            ok = false
+            FileHandle.standardError.write(Data("need a Cryptex under both watchOS and tvOS in \(context)\n".utf8))
+        }
+        return ok
     }
 
     /// Screen 4's title, sidebar, and footer are one used figure, and the percent is used/capacity.
