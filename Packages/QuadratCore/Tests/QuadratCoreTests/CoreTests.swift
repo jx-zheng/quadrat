@@ -1545,6 +1545,21 @@ final class SimulatorDeviceNameTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(band.width, 120, "version band \(band.width)x\(band.height)")
             XCTAssertGreaterThanOrEqual(band.height, 40, "version band \(band.width)x\(band.height)")
         }
+        // A runtime row on the volume is about 100 pt tall. tvOS was just under the old cutoff
+        // and drew no plist band, while watchOS just cleared it.
+        let tv = store.children(of: assets).first {
+            store.name(of: $0).contains("appleTVOS")
+        }
+        let short = TreemapLayout.build(
+            store: store, rootID: tv ?? assets, width: 360, height: 100,
+            options: .browsing(metric: .allocated, zoomed: true)
+        )
+        let shortBands = short.nodes.filter { $0.showsLabel && $0.label.contains("version.plist") }
+        XCTAssertFalse(shortBands.isEmpty, "short tvOS labels \(short.nodes.map(\.label))")
+        for band in shortBands {
+            XCTAssertGreaterThanOrEqual(band.height, 40, "short band \(band.width)x\(band.height)")
+            XCTAssertGreaterThanOrEqual(band.width, 200, "short band \(band.width)x\(band.height)")
+        }
     }
 }
 

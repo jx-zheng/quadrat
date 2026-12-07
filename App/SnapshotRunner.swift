@@ -340,6 +340,37 @@ enum SnapshotRunner {
             ok = false
             FileHandle.standardError.write(Data("need a Cryptex under both watchOS and tvOS in \(context)\n".utf8))
         }
+        let tiles = model.picture.tiles.filter { $0.showsLabel && $0.width > 1 && $0.height > 1 }
+        func label(of tile: TileDraw) -> String {
+            if let rendered = LabelFit.render(
+                name: tile.name, sizeText: tile.sizeText,
+                tileWidth: tile.width, tileHeight: tile.height, header: tile.header
+            ) {
+                return rendered.nameLines.joined(separator: " ")
+            }
+            return tile.name
+        }
+        func contains(_ outer: TileDraw, _ inner: TileDraw) -> Bool {
+            inner.id != outer.id
+                && inner.x >= outer.x - 1
+                && inner.y >= outer.y - 1
+                && inner.x + inner.width <= outer.x + outer.width + 1
+                && inner.y + inner.height <= outer.y + outer.height + 1
+                && inner.width * inner.height < outer.width * outer.height
+        }
+        for header in ["watchOS", "tvOS"] {
+            let parents = tiles.filter { label(of: $0) == header }
+            let cryptexInside = parents.contains { parent in
+                tiles.contains { contains(parent, $0) && label(of: $0).contains("Cryptex") }
+            }
+            let versionInside = parents.contains { parent in
+                tiles.contains { contains(parent, $0) && label(of: $0).contains("version.plist") }
+            }
+            if !cryptexInside || !versionInside {
+                ok = false
+                FileHandle.standardError.write(Data("\(header) is missing Cryptex or version.plist inside it in \(context)\n".utf8))
+            }
+        }
         return ok
     }
 

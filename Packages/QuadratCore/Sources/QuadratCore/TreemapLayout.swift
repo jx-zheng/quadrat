@@ -1184,8 +1184,20 @@ public struct TreemapLayout: Equatable, Sendable {
         var foldBytes = packed.foldBytes
         var filesCount = packed.filesCount
         var filesBytes = packed.filesBytes
+        if underRuntime(store: store, id: parent) {
+            // The plist is a few kilobytes, so an earlier pass can leave it out of `named`.
+            // Pull it back before squarify turns it into a sliver or hides it in the fold.
+            for pin in runtimePins(store: store, id: parent)
+            where store.name(of: pin.id).lowercased() == "version.plist"
+                && !named.contains(where: { $0.id == pin.id }) {
+                named.append(pin)
+                if foldBytes + 1 >= pin.weight {
+                    foldBytes = max(0, foldBytes - pin.weight)
+                }
+            }
+        }
         if let version = named.first(where: { store.name(of: $0.id).lowercased() == "version.plist" }),
-           named.count <= 4, width >= 120, height > 100 {
+           width >= 120, height >= 80 {
             // version.plist is a few kilobytes beside a multi-gigabyte Cryptex, so squarify
             // gives it a sliver that cannot hold a label. A full-width band keeps the name.
             let band = 44.0
