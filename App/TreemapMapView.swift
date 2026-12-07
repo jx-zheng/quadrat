@@ -314,14 +314,7 @@ final class TreemapMapView: NSView {
                 box.name = signature
                 box.frame = rect
                 box.isHidden = rect.width < 1 || rect.height < 1
-                let rgb = QuadratTheme.components(tile.kind, scheme, variant: tile.id)
-                let group = tile.header > 1 ? 0.62 : 1.0
-                box.backgroundColor = NSColor(
-                    calibratedRed: rgb.0 * group,
-                    green: rgb.1 * group,
-                    blue: rgb.2 * group,
-                    alpha: 1
-                ).cgColor
+                box.backgroundColor = fillColor(tile: tile, scheme: scheme)
                 box.cornerRadius = min(5, max(2, min(rect.width, rect.height) / 4))
                 box.contents = nil
                 box.contentsScale = scale
@@ -380,6 +373,29 @@ final class TreemapMapView: NSView {
         line.frame = CGRect(origin: .zero, size: size)
         line.zPosition = 0
         box.insertSublayer(line, at: 0)
+    }
+
+    private var fillColors: [UInt64: CGColor] = [:]
+
+    /// Kind and scheme colors are shared across zoom samples. Building a new
+    /// NSColor for every tile was part of the wide-folder tail.
+    private func fillColor(tile: TileDraw, scheme: ColorScheme) -> CGColor {
+        let group = tile.header > 1
+        let key = (UInt64(tile.kind.rawValue) << 16)
+            | (scheme == .dark ? 2 : 1)
+            | (group ? 4 : 0)
+            | (UInt64(tile.id) << 32)
+        if let cached = fillColors[key] { return cached }
+        let rgb = QuadratTheme.components(tile.kind, scheme, variant: tile.id)
+        let scale = group ? 0.62 : 1.0
+        let color = NSColor(
+            calibratedRed: rgb.0 * scale,
+            green: rgb.1 * scale,
+            blue: rgb.2 * scale,
+            alpha: 1
+        ).cgColor
+        fillColors[key] = color
+        return color
     }
 
     private func ensurePool(count: Int) {

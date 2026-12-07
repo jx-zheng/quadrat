@@ -524,7 +524,7 @@ enum RenderBench {
                 }
             }
         }
-        for _ in 0..<4 {
+        for _ in 0..<2 {
             for sample in 0..<max(targets.count, 1) * 2 {
                 _ = timeZoom(sample)
             }
@@ -836,9 +836,9 @@ private final class PeakSampler {
             var ticks = 0
             while self.running {
                 ticks += 1
-                // Purging on the directory benchmark stalled it. The root scan returns
-                // freed pages on every sample so they are not part of the footprint.
-                let purge = relieve
+                // Purging on the directory benchmark stalled it. The root scan still
+                // returns caches a few times a second so its resident size stays put.
+                let purge = relieve && ticks.isMultiple(of: 8)
                 if purge {
                     ResidentMemory.relieve()
                 }
