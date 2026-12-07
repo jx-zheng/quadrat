@@ -74,6 +74,18 @@ def main() -> None:
             f"onscreen {frames.get('windowOnscreenBytes', 0)} "
             f"backingStoreOneBuffer {frames.get('backingStoreBytes', 0)}"
         )
+        for label, rows in (
+            ("first", frames.get("zoomSlowestFirstTries") or []),
+            ("rerun", frames.get("zoomSlowestFirstTriesRerun") or []),
+        ):
+            print(f"zoom slowest {label}")
+            for row in rows:
+                print(
+                    f"  {row.get('ms', 0):.3f} ms idx {row.get('index')} "
+                    f"{row.get('name')} {row.get('metric')} children {row.get('childCount')} "
+                    f"bytes {row.get('bytes')} firstAfterOrderFront {row.get('firstAfterOrderFront')} "
+                    f"biggest {row.get('biggestDirectory')} path {row.get('path')}"
+                )
         assert not any(v > 8 for v in list(first) + list(repeats)), "zoom sample over 8 ms"
     assert peak <= 44 * 1024 * 1024, "root footprint is over 44 MiB"
     assert resident < 170 * 1024 * 1024, "root resident size regressed"

@@ -330,6 +330,8 @@ enum RenderBench {
         var windowOffscreenBytes: UInt64 = 0
         var windowOnscreenBytes: UInt64 = 0
         var backingStoreBytes: UInt64 = 0
+        var zoomSlowestFirstTries: [[String: Any]] = []
+        var zoomSlowestFirstTriesRerun: [[String: Any]] = []
         var hoverSamples: Int
         var zoomSamples: Int
         var layoutMs: Double = 0
@@ -358,6 +360,8 @@ enum RenderBench {
                 "windowOffscreenBytes": windowOffscreenBytes,
                 "windowOnscreenBytes": windowOnscreenBytes,
                 "backingStoreBytes": backingStoreBytes,
+                "zoomSlowestFirstTries": zoomSlowestFirstTries,
+                "zoomSlowestFirstTriesRerun": zoomSlowestFirstTriesRerun,
                 "zoomSamples": zoomSamples,
                 "layoutMs": layoutMs,
                 "backingScale": backingScale,
@@ -496,7 +500,7 @@ enum RenderBench {
 
         let children = store.children(of: store.rootID).filter { store.isDirectory($0) }
         let targets = zoomIDs.isEmpty ? (children.isEmpty ? [store.rootID] : children) : zoomIDs
-        func timeZoom(target: UInt32, metric: SizeMetric) -> Double {
+        func timeZoom(target: UInt32, metric: SizeMetric, on zoomView: TreemapMapView) -> Double {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             let started = CACurrentMediaTime()
@@ -512,39 +516,86 @@ enum RenderBench {
             )
             // An unchanged picture has nothing to commit. Flushing it anyway
             // was waiting on the window server for tens of milliseconds.
-            if view.show(picture: picture, scheme: .light) {
+            if zoomView.show(picture: picture, scheme: .light) {
                 CATransaction.flush()
             }
             let ms = (CACurrentMediaTime() - started) * 1000
             CATransaction.commit()
             return ms
         }
-        // The window is on screen before any zoom picture is built. The first
-        // sample of each picture is that first flushed zoom. Nothing is thrown away.
-        let offscreenBytes = ResidentMemory.currentBytes()
-        window.orderFrontRegardless()
-        CATransaction.flush()
-        let onscreenBytes = ResidentMemory.currentBytes()
+        let pictures: [(UInt32, SizeMetric)] = targets.flatMap { target in
+            [SizeMetric.allocated, SizeMetric.logical].map { (target, $0) }
+        }
+        let biggestBytes = targets.map { store.bytes($0, .allocated) }.max() ?? 0
+        func firstTryPass(on zoomView: TreemapMapView, zoomWindow: NSWindow) -> (times: [Double], offscreen: UInt64, onscreen: UInt64, slowest: [[String: Any]]) {
+            // The window is on screen before any zoom picture is built. The first
+            // sample of each picture is that first flushed zoom. Nothing is thrown away.
+            let offscreenBytes = ResidentMemory.currentBytes()
+            zoomWindow.orderFrontRegardless()
+            CATransaction.flush()
+            let onscreenBytes = ResidentMemory.currentBytes()
+            var times: [Double] = []
+            times.reserveCapacity(pictures.count)
+            var slowest: [(ms: Double, record: [String: Any])] = []
+            for (index, picture) in pictures.enumerated() {
+                let target = picture.0
+                let metric = picture.1
+                let ms = timeZoom(target: target, metric: metric, on: zoomView)
+                times.append(ms)
+                let bytes = store.bytes(target, .allocated)
+                let record: [String: Any] = [
+                    "ms": ms,
+                    "index": index,
+                    "name": store.name(of: target),
+                    "path": store.path(of: target, displayRoot: "/"),
+                    "metric": metric == .allocated ? "allocated" : "logical",
+                    "childCount": store.children(of: target).count,
+                    "bytes": Int(min(bytes, UInt64(Int.max))),
+                    "firstAfterOrderFront": index == 0,
+                    "biggestDirectory": bytes > 0 && bytes == biggestBytes
+                ]
+                slowest.append((ms, record))
+                slowest.sort { $0.ms > $1.ms }
+                if slowest.count > 5 { slowest.removeLast() }
+            }
+            let rows = slowest.map(\.record)
+            let summary = rows.map { row in
+                "\(row["ms"] ?? 0) \(row["name"] ?? "") \(row["metric"] ?? "") idx \(row["index"] ?? -1) children \(row["childCount"] ?? 0) first \(row["firstAfterOrderFront"] ?? false) biggest \(row["biggestDirectory"] ?? false)"
+            }.joined(separator: " | ")
+            FileHandle.standardError.write(Data("zoom slowest first tries \(summary)\n".utf8))
+            return (times, offscreenBytes, onscreenBytes, rows)
+        }
+        let firstPass = firstTryPass(on: view, zoomWindow: window)
+        let offscreenBytes = firstPass.offscreen
+        let onscreenBytes = firstPass.onscreen
         let pixelsWide = width * Double(view.resolvedScale)
         let pixelsHigh = height * Double(view.resolvedScale)
         let oneBuffer = UInt64(max(0, pixelsWide * pixelsHigh * 4))
         FileHandle.standardError.write(Data(
             "window footprint offscreen \(offscreenBytes) onscreen \(onscreenBytes) delta \(onscreenBytes > offscreenBytes ? onscreenBytes - offscreenBytes : 0) backingStoreOneBuffer \(oneBuffer)\n".utf8
         ))
-        let pictures: [(UInt32, SizeMetric)] = targets.flatMap { target in
-            [SizeMetric.allocated, SizeMetric.logical].map { (target, $0) }
-        }
-        var firstTries: [Double] = []
+        let firstTries = firstPass.times
+        let slowestFirst = firstPass.slowest
+        // A second window, ordered on with no zoom picture built yet. This is the
+        // rerun that says whether the slow directory is the same one.
+        let rerunView = TreemapMapView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+        rerunView.backingScale = scale
+        let rerunWindow = NSWindow(
+            contentRect: rerunView.frame,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        rerunWindow.contentView = rerunView
+        rerunView.layoutSubtreeIfNeeded()
+        let rerunPass = firstTryPass(on: rerunView, zoomWindow: rerunWindow)
+        rerunWindow.orderOut(nil)
         var repeatTries: [Double] = []
-        firstTries.reserveCapacity(pictures.count)
-        for (target, metric) in pictures {
-            firstTries.append(timeZoom(target: target, metric: metric))
-        }
         var zoomTimes = firstTries
         var cursor = 0
         while zoomTimes.count < zoomSamples, !pictures.isEmpty {
             let (target, metric) = pictures[cursor % pictures.count]
-            let ms = timeZoom(target: target, metric: metric)
+            let ms = timeZoom(target: target, metric: metric, on: view)
             repeatTries.append(ms)
             zoomTimes.append(ms)
             cursor += 1
@@ -589,6 +640,8 @@ enum RenderBench {
             windowOffscreenBytes: offscreenBytes,
             windowOnscreenBytes: onscreenBytes,
             backingStoreBytes: oneBuffer,
+            zoomSlowestFirstTries: slowestFirst,
+            zoomSlowestFirstTriesRerun: rerunPass.slowest,
             hoverSamples: hoverTimes.count,
             zoomSamples: zoomTimes.count,
             layoutMs: layoutMs,
