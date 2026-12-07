@@ -847,10 +847,27 @@ public struct TreemapLayout: Equatable, Sendable {
         var dirTailBytes = 0.0
         var foldedDirs: [Squarify.Item] = []
         var foldedFiles: [Squarify.Item] = []
+        var fileShelfFloor = 0.0
         func shelve(_ child: UInt32, _ weight: Double, directory: Bool) {
             if store.flags(child).contains(.opaqueName) { return }
             let item = Squarify.Item(id: child, weight: weight)
-            if directory { foldedDirs.append(item) } else { foldedFiles.append(item) }
+            if directory {
+                foldedDirs.append(item)
+                return
+            }
+            // Only the largest leftovers can be named later. A wide directory's
+            // equal-sized tail must not allocate and sort tens of thousands of them.
+            if foldedFiles.count < 64 {
+                foldedFiles.append(item)
+                if foldedFiles.count == 64 {
+                    fileShelfFloor = foldedFiles.map(\.weight).min() ?? 0
+                }
+                return
+            }
+            guard weight > fileShelfFloor else { return }
+            guard let low = foldedFiles.indices.min(by: { foldedFiles[$0].weight < foldedFiles[$1].weight }) else { return }
+            foldedFiles[low] = item
+            fileShelfFloor = foldedFiles.map(\.weight).min() ?? 0
         }
         store.forEachChild(id) { child in
             if store.flags(child).contains(.trashed) { return }
