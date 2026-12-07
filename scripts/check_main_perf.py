@@ -74,28 +74,38 @@ def main() -> None:
             f"onscreen {frames.get('windowOnscreenBytes', 0)} "
             f"backingStoreOneBuffer {frames.get('backingStoreBytes', 0)}"
         )
+        def show_zoom(row):
+            print(
+                f"  {float(row.get('ms', 0)):.3f} ms "
+                f"layout {float(row.get('layoutMs', 0)):.3f} "
+                f"commit {float(row.get('commitMs', 0)):.3f} "
+                f"flush {float(row.get('flushMs', 0)):.3f} "
+                f"flushSkipped {row.get('flushSkipped')} "
+                f"phase {row.get('phase')} idx {row.get('index')} "
+                f"{row.get('name')} {row.get('metric')} children {row.get('childCount')} "
+                f"bytes {row.get('bytes')} firstAfterOrderFront {row.get('firstAfterOrderFront')} "
+                f"biggest {row.get('biggestDirectory')} path {row.get('path')}"
+            )
         for label, rows in (
             ("first", frames.get("zoomSlowestFirstTries") or []),
             ("rerun", frames.get("zoomSlowestFirstTriesRerun") or []),
+            ("gated", frames.get("zoomSlowestSamples") or []),
         ):
             print(f"zoom slowest {label}")
             for row in rows:
-                print(
-                    f"  {row.get('ms', 0):.3f} ms idx {row.get('index')} "
-                    f"{row.get('name')} {row.get('metric')} children {row.get('childCount')} "
-                    f"bytes {row.get('bytes')} firstAfterOrderFront {row.get('firstAfterOrderFront')} "
-                    f"biggest {row.get('biggestDirectory')} path {row.get('path')}"
-                )
-        # The slowest first try moves between equal-sized directories from one
-        # pass to the next, so it is runner noise, not one layout. Nothing is
-        # dropped. p99 of the full first-try set stays under 8 ms. The max may
-        # reach one 60 Hz frame.
-        ordered = sorted(first)
+                show_zoom(row)
+        # Repeats count. A 91 ms flush is a visible hitch, and leaving repeats
+        # out of the gate hides it. p99 is the combined first-try and repeat set
+        # for this fixture. Every sample, first or repeat, stays under one 60 Hz
+        # frame. Nothing is dropped and there is no retry.
+        combined = list(first) + list(repeats)
+        ordered = sorted(combined)
         rank = int(((len(ordered) - 1) * 0.99).__ceil__()) if ordered else 0
-        first_p99 = ordered[min(len(ordered) - 1, max(0, rank))] if ordered else 0
-        first_max = ordered[-1] if ordered else 0
-        assert first_p99 < 8, "zoom first-try p99"
-        assert first_max < 16.6, "zoom first-try max"
+        combined_p99 = ordered[min(len(ordered) - 1, max(0, rank))] if ordered else 0
+        combined_max = ordered[-1] if ordered else 0
+        print(f"zoom gate n={len(ordered)} p99 {combined_p99:.3f} max {combined_max:.3f}")
+        assert combined_p99 < 8, "zoom p99"
+        assert combined_max < 16.6, "zoom max"
     assert peak <= 44 * 1024 * 1024, "root footprint is over 44 MiB"
     assert resident < 170 * 1024 * 1024, "root resident size regressed"
     assert rate >= 250000, "directory scan is slower than 250k items/s"
@@ -119,8 +129,9 @@ def main() -> None:
     frame = frame_ms(present)
     assert present["p50"] <= frame + 5, "e2e present p50"
     assert present["p99"] <= 2 * frame + 0.05, "e2e present p99"
-    if not first:
+    if not first and not repeats:
         assert frames.get("zoomP99Ms", 99) < 8, "zoom p99"
+        assert frames.get("zoomMaxMs", 99) < 16.6, "zoom max"
     assert frames["backingScale"] >= 2
     assert frames["hoverDrawCount"] == 0
     assert unlabeled == 0, "unlabeled tiles on the volume"

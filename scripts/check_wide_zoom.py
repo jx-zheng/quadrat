@@ -30,15 +30,29 @@ def main() -> None:
             f"onscreen {report.get('windowOnscreenBytes', 0)} "
             f"backingStoreOneBuffer {report.get('backingStoreBytes', 0)}"
         )
-        # Same rule as the main zoom gate: noise across equal directories, nothing
-        # dropped. p99 of the full first-try set stays under 8 ms. The max may
-        # reach one 60 Hz frame.
-        ordered = sorted(first)
+        # Repeats count. A 91 ms flush is a visible hitch, and leaving repeats
+        # out of the gate hides it. p99 is the combined first-try and repeat set
+        # for this fixture. Every sample, first or repeat, stays under one 60 Hz
+        # frame. Nothing is dropped and there is no retry.
+        combined = list(first) + list(repeats)
+        ordered = sorted(combined)
         rank = int(((len(ordered) - 1) * 0.99).__ceil__()) if ordered else 0
-        first_p99 = ordered[min(len(ordered) - 1, max(0, rank))] if ordered else 0
-        first_max = ordered[-1] if ordered else 0
-        assert first_p99 < 8, "zoom first-try p99"
-        assert first_max < 16.6, "zoom first-try max"
+        combined_p99 = ordered[min(len(ordered) - 1, max(0, rank))] if ordered else 0
+        combined_max = ordered[-1] if ordered else 0
+        print(f"wide zoom gate n={len(ordered)} p99 {combined_p99:.3f} max {combined_max:.3f}")
+        print("wide zoom slowest samples")
+        for row in report.get("zoomSlowestSamples") or []:
+            print(
+                f"  {float(row.get('ms', 0)):.3f} ms "
+                f"layout {float(row.get('layoutMs', 0)):.3f} "
+                f"commit {float(row.get('commitMs', 0)):.3f} "
+                f"flush {float(row.get('flushMs', 0)):.3f} "
+                f"flushSkipped {row.get('flushSkipped')} "
+                f"phase {row.get('phase')} idx {row.get('index')} "
+                f"{row.get('name')} {row.get('metric')} children {row.get('childCount')}"
+            )
+        assert combined_p99 < 8, "zoom p99"
+        assert combined_max < 16.6, "zoom max"
     else:
         print(
             f"wide zoom p50 {report.get('zoomP50Ms', 0):.3f} ms "
@@ -49,8 +63,9 @@ def main() -> None:
     assert report["wideChildren"] >= 50_000
     assert report["wideDirectories"] >= 2
     assert report["zoomSamples"] >= 20
-    if not first:
+    if not first and not repeats:
         assert report["zoomP99Ms"] < 8, "wide zoom p99"
+        assert report.get("zoomMaxMs", 99) < 16.6, "wide zoom max"
     assert report["backingScale"] >= 2
     assert report["hoverDrawCount"] == 0
 

@@ -54,15 +54,29 @@ def main() -> None:
             f"onscreen {report.get('windowOnscreenBytes', 0)} "
             f"backingStoreOneBuffer {report.get('backingStoreBytes', 0)}"
         )
-        # Same rule as the main zoom gate: noise across equal directories, nothing
-        # dropped. p99 of the full first-try set stays under 8 ms. The max may
-        # reach one 60 Hz frame.
-        ordered = sorted(first)
+        # Repeats count. A 91 ms flush is a visible hitch, and leaving repeats
+        # out of the gate hides it. p99 is the combined first-try and repeat set
+        # for this fixture. Every sample, first or repeat, stays under one 60 Hz
+        # frame. Nothing is dropped and there is no retry.
+        combined = list(first) + list(repeats)
+        ordered = sorted(combined)
         rank = int(((len(ordered) - 1) * 0.99).__ceil__()) if ordered else 0
-        first_p99 = ordered[min(len(ordered) - 1, max(0, rank))] if ordered else 0
-        first_max = ordered[-1] if ordered else 0
-        assert first_p99 < 8, "zoom first-try p99"
-        assert first_max < 16.6, "zoom first-try max"
+        combined_p99 = ordered[min(len(ordered) - 1, max(0, rank))] if ordered else 0
+        combined_max = ordered[-1] if ordered else 0
+        print(f"zoom gate n={len(ordered)} p99 {combined_p99:.3f} max {combined_max:.3f}")
+        print("zoom slowest samples")
+        for row in report.get("zoomSlowestSamples") or []:
+            print(
+                f"  {float(row.get('ms', 0)):.3f} ms "
+                f"layout {float(row.get('layoutMs', 0)):.3f} "
+                f"commit {float(row.get('commitMs', 0)):.3f} "
+                f"flush {float(row.get('flushMs', 0)):.3f} "
+                f"flushSkipped {row.get('flushSkipped')} "
+                f"phase {row.get('phase')} idx {row.get('index')} "
+                f"{row.get('name')} {row.get('metric')}"
+            )
+        assert combined_p99 < 8, "zoom p99"
+        assert combined_max < 16.6, "zoom max"
     else:
         print(f"zoom p50 {report.get('zoomP50Ms', 0):.3f} ms p99 {report['zoomP99Ms']:.3f} ms n={report['zoomSamples']} spikes {report.get('zoomSpikes', [])}")
     print(f"layout {report['layoutMs']:.3f} ms")
@@ -92,8 +106,9 @@ def main() -> None:
     frame = 1000.0 / hz
     assert present["p50"] <= frame + 5, "e2e present p50"
     assert present["p99"] <= 2 * frame + 0.05, "e2e present p99"
-    if not first:
+    if not first and not repeats:
         assert report["zoomP99Ms"] < 8, "zoom p99"
+        assert report.get("zoomMaxMs", 99) < 16.6, "zoom max"
     assert report["peakRSSBytes"] <= 44 * 1024 * 1024, "footprint"
     assert scan["itemsPerSecond"] >= 250_000, "scan rate"
     assert report["layoutMs"] < 50, "layout"
