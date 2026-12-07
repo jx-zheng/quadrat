@@ -94,12 +94,12 @@ enum SnapshotRunner {
         var store = NodeStore()
         let root = store.addRoot(name: "Disk", kind: .documents)
         let folder = store.addNode(parent: root, name: "Folder", allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory)
-        for index in 0..<80 {
+        for index in 0..<200 {
             let dir = store.addNode(
-                parent: folder, name: String(format: "dir-%02d", index),
+                parent: folder, name: String(format: "dir-%03d", index),
                 allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory
             )
-            let bytes = UInt64(80 - index) * 2_000_000
+            let bytes = UInt64(200 - index) * 1_000_000
             _ = store.addNode(parent: dir, name: "payload", allocBytes: bytes, logicalBytes: bytes, kind: .documents, flags: [])
         }
         store.recomputeAll()

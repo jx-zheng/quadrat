@@ -38,6 +38,11 @@ enum LaunchCheck {
         try openFolder(app: app, folder: folderB)
         try phase("open-b", pid: running.processIdentifier, out: out)
         running.terminate()
+        let quit = Date().addingTimeInterval(5)
+        while Date() < quit && !running.isTerminated {
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        if !running.isTerminated { running.forceTerminate() }
         print("window check passed")
     }
 
