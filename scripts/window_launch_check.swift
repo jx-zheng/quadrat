@@ -21,6 +21,7 @@ enum LaunchCheck {
         let app = URL(fileURLWithPath: CommandLine.arguments[1])
         let out = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        _ = NSApplication.shared
         let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
         guard let bundleID = info?["CFBundleIdentifier"] as? String else {
             throw CheckError("no bundle id in \(app.path)")
@@ -100,9 +101,13 @@ enum LaunchCheck {
         if let shot {
             try writePNG(shot, to: imageURL)
         }
-        print("phase \(name) visible-layer0 \(last.count) bounds \(last.map { "\(Int($0.bounds.width))x\(Int($0.bounds.height))" }.joined(separator: ","))")
-        guard last.count == 1, let shot else {
+        print("phase \(name) visible-layer0 \(last.count) shot \(shot != nil) bounds \(last.map { "\(Int($0.bounds.width))x\(Int($0.bounds.height))" }.joined(separator: ","))")
+        guard last.count == 1 else {
+            dumpWindows(pid: pid)
             throw CheckError("phase \(name) has \(last.count) visible layer-0 windows")
+        }
+        guard let shot else {
+            throw CheckError("phase \(name) screenshot failed")
         }
         if isBlank(shot) {
             throw CheckError("phase \(name) window is blank")
@@ -114,17 +119,43 @@ enum LaunchCheck {
             return []
         }
         return raw.compactMap { info in
-            guard let owner = info[kCGWindowOwnerPID as String] as? Int, owner == Int(pid) else { return nil }
-            let layer = info[kCGWindowLayer as String] as? Int ?? 0
-            guard layer == 0 else { return nil }
-            let alpha = info[kCGWindowAlpha as String] as? CGFloat ?? 1
+            guard number(info[kCGWindowOwnerPID as String])?.intValue == Int(pid) else { return nil }
+            guard (number(info[kCGWindowLayer as String])?.intValue ?? 0) == 0 else { return nil }
+            let alpha = CGFloat(number(info[kCGWindowAlpha as String])?.doubleValue ?? 1)
             guard alpha > 0 else { return nil }
             guard let bounds = rect(info[kCGWindowBounds as String]), bounds.width > 2, bounds.height > 2 else { return nil }
-            let flagged = info[kCGWindowIsOnscreen as String] as? Bool ?? false
+            let flagged = flag(info[kCGWindowIsOnscreen as String])
             let onAScreen = NSScreen.screens.contains { $0.frame.intersects(bounds) }
             guard flagged || onAScreen else { return nil }
-            let number = info[kCGWindowNumber as String] as? UInt32 ?? 0
-            return VisibleWindow(id: number, bounds: bounds, alpha: alpha)
+            let id = number(info[kCGWindowNumber as String])?.uint32Value ?? 0
+            guard id != 0 else { return nil }
+            return VisibleWindow(id: id, bounds: bounds, alpha: alpha)
+        }
+    }
+
+    static func number(_ value: Any?) -> NSNumber? {
+        if let number = value as? NSNumber { return number }
+        if let number = value as? Int { return NSNumber(value: number) }
+        return nil
+    }
+
+    static func flag(_ value: Any?) -> Bool {
+        if let number = value as? NSNumber { return number.boolValue }
+        if let flag = value as? Bool { return flag }
+        return false
+    }
+
+    static func dumpWindows(pid: pid_t) {
+        let raw = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+        let owned = raw.filter { number($0[kCGWindowOwnerPID as String])?.intValue == Int(pid) }
+        print("windows for pid \(pid): \(owned.count) of \(raw.count), screens \(NSScreen.screens.count)")
+        for info in owned {
+            let layer = number(info[kCGWindowLayer as String])?.intValue ?? -1
+            let alpha = number(info[kCGWindowAlpha as String])?.doubleValue ?? -1
+            let id = number(info[kCGWindowNumber as String])?.uint32Value ?? 0
+            let on = flag(info[kCGWindowIsOnscreen as String])
+            let bounds = rect(info[kCGWindowBounds as String]) ?? .zero
+            print("  id \(id) layer \(layer) alpha \(alpha) onscreen \(on) \(Int(bounds.width))x\(Int(bounds.height))")
         }
     }
 
