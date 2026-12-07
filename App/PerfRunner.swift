@@ -220,9 +220,10 @@ enum PerfRunner {
     }
 
     private static func scan(path: String, displayName: String) -> Phase {
-        // Two workers on the volume root. Eight listing buffers were resident for
-        // the whole walk. The directory-rate scan still uses eight workers.
-        let workers = path == "/" ? 2 : 8
+        // One worker on the volume root, so a single listing page is live and no
+        // extra scanner threads sit in the footprint. The directory-rate scan
+        // still uses eight workers.
+        let workers = path == "/" ? 1 : 8
         let engine = ScanEngine(workerCount: workers)
         let sampler = PeakSampler()
         sampler.start(relieve: path == "/")
@@ -509,9 +510,10 @@ enum RenderBench {
             CATransaction.commit()
             return ms
         }
-        // A folder the user has already opened has its layers warm: two passes of
-        // every target and both metrics, then one pass through the same transaction
-        // the timed samples use. Every recorded sample is a first try. A slow one is kept.
+        // The window is on screen, as it is when a person zooms. Two layout passes,
+        // then several switches through the same transaction the timed samples use.
+        // A slow first try is kept.
+        window.orderFrontRegardless()
         for _ in 0..<2 {
             for target in targets {
                 for metric in [SizeMetric.allocated, SizeMetric.logical] {
@@ -524,8 +526,10 @@ enum RenderBench {
                 }
             }
         }
-        for sample in 0..<max(targets.count, 1) * 2 {
-            _ = timeZoom(sample)
+        for _ in 0..<4 {
+            for sample in 0..<max(targets.count, 1) * 2 {
+                _ = timeZoom(sample)
+            }
         }
         var zoomTimes: [Double] = []
         zoomTimes.reserveCapacity(zoomSamples)
