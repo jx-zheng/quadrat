@@ -22,12 +22,15 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install XcodeGen
+        timeout-minutes: 5
         run: brew install xcodegen
 
       - name: Generate project
+        timeout-minutes: 2
         run: xcodegen generate
 
       - name: Build Release
+        timeout-minutes: 10
         run: |
           xcodebuild \
             -project Quadrat.xcodeproj \
@@ -42,72 +45,26 @@ jobs:
 
       - name: Locate app
         id: app
+        timeout-minutes: 2
         run: |
           APP="/tmp/quadrat-dd/Build/Products/Release/Quadrat.app"
           test -d "$APP"
           echo "path=$APP" >> "$GITHUB_OUTPUT"
           echo "bin=$APP/Contents/MacOS/Quadrat" >> "$GITHUB_OUTPUT"
 
-      - name: Root peak bisect
-        run: |
-          set -euo pipefail
-          BIN="${{ steps.app.outputs.bin }}"
-          mkdir -p /tmp/peak-empty /tmp/quadrat-peak/current /tmp/quadrat-peak/a185d12
-          measure() {
-            local bin="$1" dir="$2"
-            local i
-            for i in 1 2 3; do
-              "$bin" --perf /tmp/peak-empty --skip-synthetic --idle-seconds 0 \
-                --out "$dir/$i.json" > "$dir/$i.stdout" 2> "$dir/$i.stderr"
-              python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["rootScan"]["peakRSSBytes"])' "$dir/$i.json"
-            done
-          }
-          echo "current $(git rev-parse --short HEAD)"
-          measure "$BIN" /tmp/quadrat-peak/current
-          git fetch --depth=40 origin "+refs/pull/${{ github.event.pull_request.number }}/head:refs/remotes/origin/pr-head"
-          git worktree add --detach /tmp/quadrat-a185 a185d1254860b706fa294bd1adbef736ce11fcc3
-          (
-            cd /tmp/quadrat-a185
-            xcodegen generate
-            xcodebuild \
-              -project Quadrat.xcodeproj \
-              -scheme Quadrat \
-              -configuration Release \
-              -derivedDataPath /tmp/quadrat-dd-old \
-              -destination "platform=macOS" \
-              CODE_SIGNING_ALLOWED=NO \
-              CODE_SIGNING_REQUIRED=NO \
-              ENABLE_HARDENED_RUNTIME=YES \
-              build
-          )
-          OLD="/tmp/quadrat-dd-old/Build/Products/Release/Quadrat.app/Contents/MacOS/Quadrat"
-          test -x "$OLD"
-          echo "a185d12"
-          measure "$OLD" /tmp/quadrat-peak/a185d12
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          def peaks(folder):
-              values = []
-              for path in sorted(Path(folder).glob("*.json")):
-                  values.append(json.loads(path.read_text())["rootScan"]["peakRSSBytes"])
-              return values
-          current = peaks("/tmp/quadrat-peak/current")
-          old = peaks("/tmp/quadrat-peak/a185d12")
-          print("root peak current", current)
-          print("root peak a185d12", old)
-          PY
-
       - name: Snapshot screens
+        timeout-minutes: 5
         run: |
           mkdir -p /tmp/quadrat-snapshots
           "${{ steps.app.outputs.bin }}" --snapshot /tmp/quadrat-snapshots
           find /tmp/quadrat-snapshots -name 'screen-*.png' | sort
 
       - name: Synthesize on-disk tree
+        timeout-minutes: 8
         run: python3 scripts/synthesize_tree.py /tmp/quadrat-synth 1500000
 
       - name: Perf
+        timeout-minutes: 12
         run: |
           mkdir -p /tmp/quadrat-perf
           /usr/bin/time -l "${{ steps.app.outputs.bin }}" \
@@ -122,6 +79,7 @@ jobs:
 
       - name: Leaks
         if: always()
+        timeout-minutes: 8
         run: |
           APP="${{ steps.app.outputs.path }}"
           codesign --force --deep --sign - --entitlements scripts/ci-get-task-allow.entitlements "$APP"
@@ -148,10 +106,12 @@ jobs:
 
       - name: Messy tree
         if: always()
+        timeout-minutes: 5
         run: python3 scripts/messy_tree.py /tmp/quadrat-messy
 
       - name: Messy perf and snapshots
         if: always()
+        timeout-minutes: 10
         run: |
           /usr/bin/time -l "${{ steps.app.outputs.bin }}" \
             --perf-path /tmp/quadrat-messy \
@@ -171,6 +131,7 @@ jobs:
 
       - name: Wide directory zoom
         if: always()
+        timeout-minutes: 8
         run: |
           mkdir -p /tmp/quadrat-zoom
           /usr/bin/time -l "${{ steps.app.outputs.bin }}" --zoom-wide \
@@ -181,12 +142,14 @@ jobs:
 
       - name: Leaf tile pixel check
         if: always()
+        timeout-minutes: 3
         run: |
           mkdir -p /tmp/quadrat-pixel
           "${{ steps.app.outputs.bin }}" --pixel-check /tmp/quadrat-pixel/leaf.png
 
       - name: Volume, home, and drill snapshots
         if: always()
+        timeout-minutes: 12
         run: |
           # The perf tree is 5,000 directories under /tmp. Left in place it is an 89.9 GB
           # "5000 smaller items" fold on the volume screenshots.
@@ -209,7 +172,6 @@ jobs:
             /tmp/quadrat-perf/time.txt
             /tmp/quadrat-leaks/leaks.txt
             /tmp/quadrat-pixel/leaf.png
-            /tmp/quadrat-peak/
           if-no-files-found: error
 
       - name: Upload messy fixture snapshots
@@ -225,6 +187,7 @@ jobs:
 
       - name: Perf notes
         if: always()
+        timeout-minutes: 3
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -304,12 +267,15 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install XcodeGen
+        timeout-minutes: 5
         run: brew install xcodegen
 
       - name: Generate project
+        timeout-minutes: 2
         run: xcodegen generate
 
       - name: Build Release
+        timeout-minutes: 10
         run: |
           xcodebuild \
             -project Quadrat.xcodeproj \
@@ -324,6 +290,7 @@ jobs:
 
       - name: Locate app
         id: app
+        timeout-minutes: 2
         run: |
           APP="/tmp/quadrat-dd/Build/Products/Release/Quadrat.app"
           test -d "$APP"
