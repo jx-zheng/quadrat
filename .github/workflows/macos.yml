@@ -161,121 +161,6 @@ jobs:
           python3 scripts/check_process_memory.py /tmp/quadrat-volume/time.txt
           find /tmp/quadrat-volume -name '*.png' | sort
 
-      - name: A/B perf
-        if: always()
-        timeout-minutes: 55
-        run: |
-          set -euo pipefail
-          # Measurement only. A is this job's tip binary. B is 4549323.
-          # ABABAB on one runner. The step does not gate.
-          TIP="${{ steps.app.outputs.bin }}"
-          test -x "$TIP"
-          git fetch --depth=50 origin "+refs/pull/${{ github.event.pull_request.number }}/head:refs/remotes/origin/pr-ab"
-          git worktree add --detach /tmp/quadrat-base 4549323
-          (
-            cd /tmp/quadrat-base
-            xcodegen generate
-            xcodebuild \
-              -project Quadrat.xcodeproj \
-              -scheme Quadrat \
-              -configuration Release \
-              -derivedDataPath /tmp/quadrat-dd-base \
-              -destination "platform=macOS" \
-              CODE_SIGNING_ALLOWED=NO \
-              CODE_SIGNING_REQUIRED=NO \
-              ENABLE_HARDENED_RUNTIME=YES \
-              build
-          )
-          BASE="/tmp/quadrat-dd-base/Build/Products/Release/Quadrat.app/Contents/MacOS/Quadrat"
-          test -x "$BASE"
-          echo "A $(git rev-parse --short HEAD) $TIP"
-          echo "B 4549323 $BASE"
-          python3 scripts/synthesize_tree.py /tmp/quadrat-ab-synth 1500000
-          python3 scripts/messy_tree.py /tmp/quadrat-ab-messy
-          mkdir -p /tmp/quadrat-ab
-          run_one() {
-            local side="$1" bin="$2" pass="$3"
-            local dir="/tmp/quadrat-ab/${side}/${pass}"
-            mkdir -p "$dir"
-            echo "=== $side pass $pass main ==="
-            "$bin" --perf /tmp/quadrat-ab-synth --out "$dir/main.json" --idle-seconds 0 \
-              > "$dir/main.stdout" 2> "$dir/main.stderr" || echo "main exit $?" | tee "$dir/main.status"
-            echo "=== $side pass $pass messy ==="
-            "$bin" --perf-path /tmp/quadrat-ab-messy --out "$dir/messy.json" \
-              > "$dir/messy.stdout" 2> "$dir/messy.stderr" || echo "messy exit $?" | tee "$dir/messy.status"
-            echo "=== $side pass $pass wide ==="
-            "$bin" --zoom-wide --out "$dir/wide.json" \
-              > "$dir/wide.stdout" 2> "$dir/wide.stderr" || echo "wide exit $?" | tee "$dir/wide.status"
-          }
-          for pass in 1 2 3; do
-            run_one A "$TIP" "$pass"
-            run_one B "$BASE" "$pass"
-          done
-          python3 scripts/ab_table.py /tmp/quadrat-ab | tee /tmp/quadrat-ab/table.txt
-          rm -rf /tmp/quadrat-ab-synth /tmp/quadrat-ab-synth-templates /tmp/quadrat-ab-messy
-
-      - name: Zoom bisect
-        if: always()
-        timeout-minutes: 40
-        run: |
-          set -euo pipefail
-          # Measurement only. Locates the messy and wide gap between 4549323 and the tip.
-          TIP="${{ steps.app.outputs.bin }}"
-          test -x "$TIP"
-          git fetch --depth=50 origin "+refs/pull/${{ github.event.pull_request.number }}/head:refs/remotes/origin/pr-bisect"
-          python3 scripts/messy_tree.py /tmp/quadrat-bisect-messy
-          mkdir -p /tmp/quadrat-bisect
-          run_pair() {
-            local name="$1" bin="$2" pass="$3"
-            local dir="/tmp/quadrat-bisect/${name}/${pass}"
-            mkdir -p "$dir"
-            echo "=== $name pass $pass messy ==="
-            "$bin" --perf-path /tmp/quadrat-bisect-messy --out "$dir/messy.json" \
-              > "$dir/messy.stdout" 2> "$dir/messy.stderr" || echo "messy exit $?" | tee "$dir/messy.status"
-            echo "=== $name pass $pass wide ==="
-            "$bin" --zoom-wide --out "$dir/wide.json" \
-              > "$dir/wide.stdout" 2> "$dir/wide.stderr" || echo "wide exit $?" | tee "$dir/wide.status"
-          }
-          build_sha() {
-            local sha="$1"
-            git worktree add --detach "/tmp/src-$sha" "$sha" > "/tmp/worktree-$sha.log" 2>&1
-            (
-              cd "/tmp/src-$sha"
-              xcodegen generate
-              xcodebuild \
-                -project Quadrat.xcodeproj \
-                -scheme Quadrat \
-                -configuration Release \
-                -derivedDataPath "/tmp/dd-$sha" \
-                -destination "platform=macOS" \
-                CODE_SIGNING_ALLOWED=NO \
-                CODE_SIGNING_REQUIRED=NO \
-                ENABLE_HARDENED_RUNTIME=YES \
-                build
-            ) > "/tmp/build-$sha.log" 2>&1
-            echo "/tmp/dd-$sha/Build/Products/Release/Quadrat.app/Contents/MacOS/Quadrat"
-          }
-          echo "$TIP" > /tmp/quadrat-bisect/bin-tip
-          for sha in f25a484 8b92ce2 d569dae fd85126; do
-            if bin=$(build_sha "$sha") && [[ -x "$bin" ]]; then
-              echo "$bin" > "/tmp/quadrat-bisect/bin-$sha"
-              echo "built $sha"
-            else
-              echo "build failed $sha"
-              tail -20 "/tmp/build-$sha.log" || true
-            fi
-          done
-          for pass in 1 2; do
-            for name in f25a484 8b92ce2 d569dae fd85126 tip; do
-              bin_file="/tmp/quadrat-bisect/bin-$name"
-              if [[ -f "$bin_file" ]]; then
-                run_pair "$name" "$(cat "$bin_file")" "$pass"
-              fi
-            done
-          done
-          python3 scripts/bisect_table.py /tmp/quadrat-bisect | tee /tmp/quadrat-bisect/table.txt
-          rm -rf /tmp/quadrat-bisect-messy /tmp/src-* 
-
       - name: Upload snapshots and perf
         if: always()
         uses: actions/upload-artifact@v4
@@ -287,8 +172,6 @@ jobs:
             /tmp/quadrat-perf/time.txt
             /tmp/quadrat-leaks/leaks.txt
             /tmp/quadrat-pixel/leaf.png
-            /tmp/quadrat-ab/
-            /tmp/quadrat-bisect/
           if-no-files-found: error
 
       - name: Upload messy fixture snapshots
@@ -515,3 +398,69 @@ jobs:
           name: quadrat-demo
           path: /tmp/quadrat-demo/quadrat-demo.mp4
           if-no-files-found: error
+
+  relative-zoom:
+    name: relative zoom
+    runs-on: macos-15
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        timeout-minutes: 5
+        run: brew install xcodegen
+
+      - name: Compare zoom with main
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin "${{ github.base_ref }}"
+          if ! git cat-file -e "origin/${{ github.base_ref }}:project.yml" 2>/dev/null; then
+            echo "origin/${{ github.base_ref }} has no Quadrat project. Relative zoom is not measured."
+            exit 0
+          fi
+          xcodegen generate
+          xcodebuild \
+            -project Quadrat.xcodeproj \
+            -scheme Quadrat \
+            -configuration Release \
+            -derivedDataPath /tmp/dd-tip \
+            -destination "platform=macOS" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            ENABLE_HARDENED_RUNTIME=YES \
+            build
+          TIP="/tmp/dd-tip/Build/Products/Release/Quadrat.app/Contents/MacOS/Quadrat"
+          test -x "$TIP"
+          git worktree add --detach /tmp/quadrat-main "origin/${{ github.base_ref }}"
+          (
+            cd /tmp/quadrat-main
+            xcodegen generate
+            xcodebuild \
+              -project Quadrat.xcodeproj \
+              -scheme Quadrat \
+              -configuration Release \
+              -derivedDataPath /tmp/dd-main \
+              -destination "platform=macOS" \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              ENABLE_HARDENED_RUNTIME=YES \
+              build
+          )
+          MAIN="/tmp/dd-main/Build/Products/Release/Quadrat.app/Contents/MacOS/Quadrat"
+          test -x "$MAIN"
+          echo "A tip $(git rev-parse --short HEAD)"
+          echo "B main $(git rev-parse --short "origin/${{ github.base_ref }}")"
+          run_one() {
+            local side="$1" bin="$2" pass="$3"
+            local dir="/tmp/quadrat-rel/${side}/${pass}"
+            mkdir -p "$dir"
+            echo "=== $side pass $pass wide ==="
+            "$bin" --zoom-wide --out "$dir/wide.json" > "$dir/stdout.txt" 2> "$dir/stderr.txt"
+          }
+          for pass in 1 2 3; do
+            run_one A "$TIP" "$pass"
+            run_one B "$MAIN" "$pass"
+          done
+          python3 scripts/relative_zoom.py /tmp/quadrat-rel
