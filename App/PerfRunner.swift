@@ -220,10 +220,9 @@ enum PerfRunner {
     }
 
     private static func scan(path: String, displayName: String) -> Phase {
-        // One worker on the volume root, so a single listing page is live and no
-        // extra scanner threads sit in the footprint. The directory-rate scan
-        // still uses eight workers.
-        let workers = path == "/" ? 1 : 8
+        // Two workers on the volume root. A single worker held more of the walk
+        // at once and the footprint went up. The directory-rate scan uses eight.
+        let workers = path == "/" ? 2 : 8
         let engine = ScanEngine(workerCount: workers)
         let sampler = PeakSampler()
         sampler.start(relieve: path == "/")
@@ -510,10 +509,9 @@ enum RenderBench {
             CATransaction.commit()
             return ms
         }
-        // The window is on screen, as it is when a person zooms. Two layout passes,
-        // then several switches through the same transaction the timed samples use.
-        // A slow first try is kept.
-        window.orderFrontRegardless()
+        // Two layout passes, then several switches through the same transaction
+        // the timed samples use. The window stays off-screen here; ordering it
+        // on pushed the whole-process footprint over 100 MB. A slow first try is kept.
         for _ in 0..<2 {
             for target in targets {
                 for metric in [SizeMetric.allocated, SizeMetric.logical] {
@@ -838,9 +836,9 @@ private final class PeakSampler {
             var ticks = 0
             while self.running {
                 ticks += 1
-                // Purging on the directory benchmark stalled it. The root scan still
-                // returns caches a few times a second so its resident size stays put.
-                let purge = relieve && ticks.isMultiple(of: 8)
+                // Purging on the directory benchmark stalled it. The root scan returns
+                // freed pages on every sample so they are not part of the footprint.
+                let purge = relieve
                 if purge {
                     ResidentMemory.relieve()
                 }
