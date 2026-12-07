@@ -123,10 +123,13 @@ enum LaunchCheck {
             guard (number(info[kCGWindowLayer as String])?.intValue ?? 0) == 0 else { return nil }
             let alpha = CGFloat(number(info[kCGWindowAlpha as String])?.doubleValue ?? 1)
             guard alpha > 0 else { return nil }
+            // Off-screen windows stay in the list with frames that still intersect the display.
+            // The window server's on-screen flag is what "visible" means here.
+            guard flag(info[kCGWindowIsOnscreen as String]) else { return nil }
             guard let bounds = rect(info[kCGWindowBounds as String]), bounds.width > 2, bounds.height > 2 else { return nil }
-            let flagged = flag(info[kCGWindowIsOnscreen as String])
-            let onAScreen = NSScreen.screens.contains { $0.frame.intersects(bounds) }
-            guard flagged || onAScreen else { return nil }
+            if !NSScreen.screens.isEmpty && !NSScreen.screens.contains(where: { $0.frame.intersects(bounds) }) {
+                return nil
+            }
             let id = number(info[kCGWindowNumber as String])?.uint32Value ?? 0
             guard id != 0 else { return nil }
             return VisibleWindow(id: id, bounds: bounds, alpha: alpha)
