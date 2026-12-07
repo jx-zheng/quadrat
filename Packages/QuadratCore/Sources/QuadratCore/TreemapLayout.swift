@@ -1817,9 +1817,17 @@ public enum HitTest {
 }
 
 public enum TileFold {
-    public static func remainderID(parent: UInt32) -> UInt32 { parent | 0x8000_0000 }
+    public static func remainderID(parent: UInt32) -> UInt32 { aggregateID(parent: parent, generation: 0) }
     public static func isRemainder(_ id: UInt32) -> Bool { id >= 0x8000_0000 }
-    public static func remainderParent(_ id: UInt32) -> UInt32 { id & 0x7FFF_FFFF }
+    /// Low 28 bits are the parent. The next two bits are the nested-aggregate generation.
+    public static func remainderParent(_ id: UInt32) -> UInt32 { id & 0x0FFF_FFFF }
+    public static func aggregateID(parent: UInt32, generation: Int) -> UInt32 {
+        let gen = UInt32(max(0, min(generation, 3)))
+        return (parent & 0x0FFF_FFFF) | 0x8000_0000 | (gen << 28)
+    }
+    public static func aggregateGeneration(_ id: UInt32) -> Int {
+        Int((id >> 28) & 0x3)
+    }
 
     /// Direct files that are too small to name on their own. Not a directory fold.
     public static func filesID(parent: UInt32) -> UInt32 { parent | 0x4000_0000 }

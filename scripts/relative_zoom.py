@@ -27,10 +27,14 @@ def samples(report: dict) -> list[float]:
 def load_side(root: Path, side: str) -> list[float]:
     found: list[float] = []
     for pass_n in (1, 2, 3):
-        path = root / side / str(pass_n) / "wide.json"
-        if not path.exists():
-            raise FileNotFoundError(path)
-        found.extend(samples(json.loads(path.read_text())))
+        base = root / side / str(pass_n)
+        wide = base / "wide.json"
+        if not wide.exists():
+            raise FileNotFoundError(wide)
+        found.extend(samples(json.loads(wide.read_text())))
+        aggregate = base / "aggregate.json"
+        if aggregate.exists():
+            found.extend(samples(json.loads(aggregate.read_text())))
     return found
 
 

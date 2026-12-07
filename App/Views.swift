@@ -484,6 +484,7 @@ struct WorkspaceView: View {
                 }
                 .buttonStyle(.borderless)
                 .font(.system(size: 12))
+                .disabled(TileFold.isRemainder(model.zoomID) || TileFold.isFiles(model.zoomID))
             }
         }
         .font(.system(size: 12))
@@ -602,6 +603,7 @@ struct WorkspaceView: View {
                 Spacer()
                 Button { model.revealSelection() } label: { Label("Reveal in Finder", systemImage: "arrow.up.forward.app") }
                     .buttonStyle(.bordered)
+                    .disabled(TileFold.isRemainder(id) || TileFold.isFiles(id))
                 Button { model.askTrash() } label: { Label("Move to Trash…", systemImage: "trash") }
                     .buttonStyle(.bordered)
                     .tint(.red)

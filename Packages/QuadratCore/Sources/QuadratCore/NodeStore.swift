@@ -210,6 +210,21 @@ public struct NodeStore: Equatable, Sendable {
         flags(id).contains(.directory)
     }
 
+    /// True when `id` sits strictly below `ancestor`.
+    public func isDescendant(_ id: UInt32, of ancestor: UInt32) -> Bool {
+        guard id != ancestor, ancestor != 0 else { return false }
+        var cursor = id
+        var guardrail = 0
+        while valid(cursor), guardrail < 64 {
+            let next = parent[Int(cursor)]
+            if next == ancestor { return true }
+            if next == 0 || next == cursor { return false }
+            cursor = next
+            guardrail += 1
+        }
+        return false
+    }
+
     public func forEachChild(_ id: UInt32, _ body: (UInt32) -> Void) {
         guard valid(id) else { return }
         var child = firstChild[Int(id)]

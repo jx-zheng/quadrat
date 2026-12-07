@@ -41,6 +41,78 @@ enum SnapshotRunner {
         }
     }
 
+    /// The "N smaller items" tile opened, in light and dark.
+    static func renderAggregateZoom(into directory: String) {
+        let folder = URL(fileURLWithPath: directory, isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        _ = aggregateZoomMilliseconds()
+        let model = zoomedAggregateModel()
+        for scheme in [ColorScheme.light, ColorScheme.dark] {
+            let name = scheme == .light ? "light" : "dark"
+            let view = RootView(model: model)
+                .frame(width: 1440, height: 900)
+                .environment(\.colorScheme, scheme)
+            let url = folder.appendingPathComponent("aggregate-\(name).png")
+            if !write(view, to: url) {
+                FileHandle.standardError.write(Data("failed to render \(url.lastPathComponent)\n".utf8))
+                exit(1)
+            }
+        }
+    }
+
+    /// Times opening the aggregate and the nested aggregate. Informational.
+    static func aggregateZoomMilliseconds() -> [Double] {
+        let model = AppModel()
+        prepareAggregate(model)
+        guard let remainder = model.picture.tiles.first(where: \.isRemainder)?.id else { return [] }
+        var samples: [Double] = []
+        let started = DispatchTime.now().uptimeNanoseconds
+        model.zoom(into: remainder)
+        samples.append(Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000)
+        if let nested = model.picture.tiles.first(where: { $0.isRemainder && $0.id != model.zoomID })?.id {
+            let nestedStart = DispatchTime.now().uptimeNanoseconds
+            model.zoom(into: nested)
+            samples.append(Double(DispatchTime.now().uptimeNanoseconds - nestedStart) / 1_000_000)
+            model.zoomOut()
+        }
+        for sample in samples {
+            FileHandle.standardError.write(Data(String(format: "aggregate zoom %.3f ms\n", sample).utf8))
+        }
+        return samples
+    }
+
+    private static func zoomedAggregateModel() -> AppModel {
+        let model = AppModel()
+        prepareAggregate(model)
+        if let remainder = model.picture.tiles.first(where: \.isRemainder)?.id {
+            model.zoom(into: remainder)
+        }
+        return model
+    }
+
+    private static func prepareAggregate(_ model: AppModel) {
+        var store = NodeStore()
+        let root = store.addRoot(name: "Disk", kind: .documents)
+        let folder = store.addNode(parent: root, name: "Folder", allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory)
+        for index in 0..<80 {
+            let dir = store.addNode(
+                parent: folder, name: String(format: "dir-%02d", index),
+                allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory
+            )
+            let bytes = UInt64(80 - index) * 2_000_000
+            _ = store.addNode(parent: dir, name: "payload", allocBytes: bytes, logicalBytes: bytes, kind: .documents, flags: [])
+        }
+        store.recomputeAll()
+        model.store = store
+        model.phase = .map
+        model.viewport = CGSize(width: 1440, height: 900)
+        model.activeVolume = DemoDisk.volumes()[0]
+        model.displayRoot = "/"
+        model.drawsTrafficLights = true
+        model.zoomStack = [folder]
+        model.rebuildPicture()
+    }
+
     /// One large depth-capped tile. The centre must be a flat colour, not a stretched placeholder.
     static func renderLeafProbe(to path: String) {
         let view = TreemapMapView(frame: NSRect(x: 0, y: 0, width: 480, height: 320))

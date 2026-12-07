@@ -36,7 +36,9 @@ struct MapPicture: Equatable {
         metric: SizeMetric,
         scanned: UInt64?,
         volumeUsed: UInt64?,
-        zoomed: Bool
+        zoomed: Bool,
+        aggregateExcluded: [UInt32] = [],
+        skipLooseFiles: Bool = false
     ) -> MapPicture {
         guard width > 8, height > 8, root != 0 else { return MapPicture() }
         var contentWidth = width
@@ -49,7 +51,21 @@ struct MapPicture: Equatable {
             unread = volumeUsed - scanned
         }
         let options = TreemapOptions.browsing(metric: metric, zoomed: zoomed)
-        let layout = TreemapLayout.build(store: store, rootID: root, width: contentWidth, height: height, options: options)
+        let layout: TreemapLayout
+        if TileFold.isRemainder(root) {
+            layout = AggregateTreemap.build(
+                store: store,
+                parent: TileFold.remainderParent(root),
+                generation: TileFold.aggregateGeneration(root),
+                excluded: Set(aggregateExcluded),
+                skipLooseFiles: skipLooseFiles,
+                width: contentWidth,
+                height: height,
+                metric: metric
+            )
+        } else {
+            layout = TreemapLayout.build(store: store, rootID: root, width: contentWidth, height: height, options: options)
+        }
         var tiles: [TileDraw] = []
         tiles.reserveCapacity(layout.nodes.count)
         for node in layout.nodes where node.id != root || node.header > 0 {

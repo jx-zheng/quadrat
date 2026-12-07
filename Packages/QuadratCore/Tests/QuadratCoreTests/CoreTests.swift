@@ -1563,6 +1563,107 @@ final class SimulatorDeviceNameTests: XCTestCase {
     }
 }
 
+final class AggregateZoomTests: XCTestCase {
+    func testZoomIntoAggregateThenNestedThenBackToRoot() {
+        var store = NodeStore()
+        let root = store.addRoot(name: "Disk", kind: .system)
+        let folder = store.addNode(parent: root, name: "Folder", allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory)
+        for index in 0..<80 {
+            let dir = store.addNode(parent: folder, name: String(format: "dir-%02d", index), allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory)
+            let bytes = UInt64(80 - index) * 1_000_000
+            _ = store.addNode(parent: dir, name: "payload", allocBytes: bytes, logicalBytes: bytes, kind: .documents, flags: [])
+        }
+        store.recomputeAll()
+        let layout = TreemapLayout.build(
+            store: store, rootID: folder, width: 240, height: 160,
+            options: .browsing(metric: .allocated, zoomed: true)
+        )
+        let visible = layout.nodes.filter { $0.depth > 0 && $0.width > 1 }.map(\.id)
+        guard let remainder = visible.first(where: { TileFold.isRemainder($0) }) else {
+            XCTFail("expected an aggregate, labels \(layout.nodes.map(\.label))")
+            return
+        }
+        var stack: [UInt32] = [folder]
+        var excluded: [UInt32: [UInt32]] = [:]
+        let cut = AggregateTreemap.representedChildren(store: store, parent: folder, visibleIDs: visible)
+        excluded[remainder] = cut
+        stack.append(remainder)
+        let rootCrumb = AggregateTreemap.breadcrumb(store: store, stack: [folder], counts: [:])
+        XCTAssertEqual(rootCrumb, ["Disk", "Folder"])
+        func counts(for id: UInt32) -> Int {
+            AggregateTreemap.members(
+                store: store, parent: TileFold.remainderParent(id),
+                excluded: Set(excluded[id] ?? []), metric: .allocated, skipLooseFiles: false
+            ).count
+        }
+        var countMap = [remainder: counts(for: remainder)]
+        let entered = AggregateTreemap.breadcrumb(store: store, stack: stack, counts: countMap)
+        XCTAssertEqual(entered.last, "\(countMap[remainder]!) smaller items")
+        XCTAssertTrue(entered.contains("Folder"))
+        let inside = AggregateTreemap.build(
+            store: store, parent: folder, generation: TileFold.aggregateGeneration(remainder),
+            excluded: Set(cut), skipLooseFiles: false,
+            width: 240, height: 160, metric: .allocated
+        )
+        let children = inside.nodes.filter { $0.depth > 0 && $0.width > 1 }
+        XCTAssertFalse(children.isEmpty)
+        XCTAssertTrue(children.contains { !$0.isRemainder && store.name(of: $0.id).hasPrefix("dir-") })
+        guard let nested = children.first(where: \.isRemainder) else {
+            XCTFail("expected a nested aggregate \(children.map(\.label))")
+            return
+        }
+        var nextCut = Set(cut)
+        for node in children where !node.isRemainder { nextCut.insert(node.id) }
+        excluded[nested.id] = nextCut.sorted()
+        stack.append(nested.id)
+        countMap[nested.id] = counts(for: nested.id)
+        let nestedCrumb = AggregateTreemap.breadcrumb(store: store, stack: stack, counts: countMap)
+        XCTAssertEqual(nestedCrumb.dropLast(2).map { $0 }, ["Disk", "Folder"])
+        XCTAssertTrue(nestedCrumb[nestedCrumb.count - 2].hasSuffix("smaller items"))
+        XCTAssertTrue(nestedCrumb.last!.hasSuffix("smaller items"))
+        let deeper = AggregateTreemap.build(
+            store: store, parent: folder, generation: TileFold.aggregateGeneration(nested.id),
+            excluded: nextCut, skipLooseFiles: false,
+            width: 240, height: 160, metric: .allocated
+        )
+        XCTAssertFalse(deeper.nodes.filter { $0.depth > 0 && !$0.isRemainder }.isEmpty)
+        stack.removeLast()
+        let backOne = AggregateTreemap.breadcrumb(store: store, stack: stack, counts: countMap)
+        XCTAssertEqual(backOne, entered)
+        stack.removeLast()
+        XCTAssertEqual(AggregateTreemap.breadcrumb(store: store, stack: stack, counts: countMap), rootCrumb)
+    }
+
+    func testRevealAndTrashTargetsInsideAggregateAreRealItems() {
+        var store = NodeStore()
+        let root = store.addRoot(name: "Disk", kind: .system)
+        let folder = store.addNode(parent: root, name: "Folder", allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory)
+        let file = store.addNode(parent: folder, name: "notes.txt", allocBytes: 4_000, logicalBytes: 4_000, kind: .documents, flags: [])
+        store.recomputeAll()
+        let remainder = TileFold.remainderID(parent: folder)
+        XCTAssertEqual(store.path(of: file, displayRoot: "/"), "/Folder/notes.txt")
+        XCTAssertNil(AggregateActions.path(store: store, id: remainder, displayRoot: "/"))
+        XCTAssertEqual(AggregateActions.path(store: store, id: file, displayRoot: "/"), "/Folder/notes.txt")
+        XCTAssertFalse(AggregateActions.canRevealOrTrash(id: remainder))
+        XCTAssertTrue(AggregateActions.canRevealOrTrash(id: file))
+    }
+}
+
+final class ExternalOpenRoutingTests: XCTestCase {
+    func testExternalOpenReusesTheExistingWindow() {
+        XCTAssertEqual(ExternalOpenRouting.route(existingMainWindows: 1), .reuseExisting)
+        XCTAssertEqual(ExternalOpenRouting.route(existingMainWindows: 2), .reuseExisting)
+        XCTAssertEqual(ExternalOpenRouting.mainWindowCount(existingMainWindows: 1), 1)
+        XCTAssertEqual(ExternalOpenRouting.mainWindowCount(existingMainWindows: 2), 1)
+    }
+
+    func testExternalOpenCreatesExactlyOneWindowWhenNoneExist() {
+        XCTAssertEqual(ExternalOpenRouting.route(existingMainWindows: 0), .createOne)
+        XCTAssertEqual(ExternalOpenRouting.mainWindowCount(existingMainWindows: 0), 1)
+        XCTAssertEqual(ExternalOpenRouting.mainWindowCount(existingMainWindows: -1), 1)
+    }
+}
+
 final class KindTests: XCTestCase {
     func testClassifierPrefersSpecificNamesOverParent() {
         XCTAssertEqual(KindClassifier.classify(name: "node_modules", parent: .developer, isDirectory: true), .nodeModules)

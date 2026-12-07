@@ -26,6 +26,9 @@ final class AppModel: ObservableObject {
     @Published var store = NodeStore()
     @Published var metric: SizeMetric = .allocated
     @Published var zoomStack: [UInt32] = []
+    /// Direct children left out of an aggregate view. References, not copied nodes.
+    var aggregateExcluded: [UInt32: [UInt32]] = [:]
+    var aggregateSkipsFiles: [UInt32: Bool] = [:]
     @Published var forwardStack: [UInt32] = []
     @Published var selection: UInt32?
     @Published var hover: UInt32?
@@ -185,11 +188,11 @@ final class AppModel: ObservableObject {
         if let node = picture.layout.nodes.first(where: { $0.id == id }),
            node.header > 0,
            point.y < node.y + node.header,
-           store.isDirectory(id) {
+           canZoom(id) {
             zoom(into: id)
             return
         }
-        if selection == id, store.isDirectory(id), id != zoomID {
+        if selection == id, canZoom(id), id != zoomID {
             zoom(into: id)
             return
         }
@@ -221,7 +224,29 @@ final class AppModel: ObservableObject {
         if next != hover { hover = next }
     }
 
+    func canZoom(_ id: UInt32) -> Bool {
+        TileFold.isRemainder(id) || store.isDirectory(id)
+    }
+
     func zoom(into id: UInt32) {
+        if TileFold.isRemainder(id) {
+            guard id != zoomID else { return }
+            if aggregateExcluded[id] == nil {
+                let parent = TileFold.remainderParent(id)
+                aggregateExcluded[id] = AggregateTreemap.representedChildren(
+                    store: store, parent: parent, visibleIDs: picture.tiles.map(\.id)
+                )
+                aggregateSkipsFiles[id] = picture.tiles.contains {
+                    TileFold.isFiles($0.id) && TileFold.filesParent($0.id) == parent
+                }
+            }
+            forwardStack.removeAll()
+            zoomStack.append(id)
+            selection = nil
+            hover = nil
+            rebuildPicture()
+            return
+        }
         guard store.isDirectory(id), id != zoomID else { return }
         if store.flags(id).contains(.collapsed), let path = url(for: id)?.path {
             let built = ScanEngine(workerCount: 1).scan(
@@ -281,6 +306,19 @@ final class AppModel: ObservableObject {
 
     /// One strip. Collapsed single-child folders are part of this line, not bars in the map.
     var mapBreadcrumb: String {
+        if zoomStack.contains(where: { TileFold.isRemainder($0) }) {
+            var counts: [UInt32: Int] = [:]
+            for id in zoomStack where TileFold.isRemainder(id) {
+                counts[id] = AggregateTreemap.members(
+                    store: store,
+                    parent: TileFold.remainderParent(id),
+                    excluded: Set(aggregateExcluded[id] ?? []),
+                    metric: metric,
+                    skipLooseFiles: aggregateSkipsFiles[id] ?? false
+                ).count
+            }
+            return BreadcrumbLine.line(from: AggregateTreemap.breadcrumb(store: store, stack: zoomStack, counts: counts))
+        }
         var parts = breadcrumbIDs.map { store.name(of: $0) }
         if parts.isEmpty, let name = activeVolume?.name, !name.isEmpty {
             parts = [name]
@@ -326,7 +364,9 @@ final class AppModel: ObservableObject {
     }
 
     func revealSelection() {
-        guard let url = url(for: selection ?? zoomID) else { return }
+        let id = selection ?? zoomID
+        if TileFold.isRemainder(id) || TileFold.isFiles(id) { return }
+        guard let url = url(for: id) else { return }
         RevealService.show(url)
     }
 
@@ -351,7 +391,7 @@ final class AppModel: ObservableObject {
     }
 
     func canTrash(_ id: UInt32) -> Bool {
-        if TileFold.isRemainder(id) { return false }
+        if TileFold.isRemainder(id) || TileFold.isFiles(id) { return false }
         let flags = store.flags(id)
         if flags.contains(.hatched) || flags.contains(.mountPoint) || id == store.rootID { return false }
         return url(for: id) != nil
@@ -404,6 +444,7 @@ final class AppModel: ObservableObject {
     }
 
     func url(for id: UInt32?) -> URL? {
+        if let id, TileFold.isRemainder(id) || TileFold.isFiles(id) { return nil }
         guard let id, id != store.rootID, store.rootID != 0 else {
             if let id, id == store.rootID { return URL(fileURLWithPath: displayRoot == "/" ? "/" : displayRoot) }
             return nil
@@ -485,8 +526,19 @@ final class AppModel: ObservableObject {
             metric: metric,
             scanned: scanned,
             volumeUsed: used,
-            zoomed: isZoomed
+            zoomed: isZoomed,
+            aggregateExcluded: aggregateExcluded[root] ?? [],
+            skipLooseFiles: aggregateSkipsFiles[root] ?? false
         )
+        if TileFold.isRemainder(root),
+           let nested = picture.tiles.first(where: { TileFold.isRemainder($0.id) && $0.id != root }) {
+            var cut = Set(aggregateExcluded[root] ?? [])
+            for tile in picture.tiles where tile.depth > 0 && !tile.isRemainder && !TileFold.isFiles(tile.id) {
+                cut.insert(tile.id)
+            }
+            aggregateExcluded[nested.id] = cut.sorted()
+            aggregateSkipsFiles[nested.id] = aggregateSkipsFiles[root] ?? false
+        }
     }
 
     private func hit(_ point: CGPoint) -> UInt32? {
@@ -510,7 +562,7 @@ final class AppModel: ObservableObject {
         case 123: moveSelection(dx: -1, dy: 0); return true
         case 124: moveSelection(dx: 1, dy: 0); return true
         case 36, 76: // return
-            if let selection, store.isDirectory(selection) { zoom(into: selection) }
+            if let selection, canZoom(selection) { zoom(into: selection) }
             return true
         case 49: // space
             quickLookSelection()
@@ -532,6 +584,8 @@ final class AppModel: ObservableObject {
         displayRoot = volume.mountPathOrRoot
         homePrefix = NSHomeDirectory()
         zoomStack = []
+        aggregateExcluded.removeAll()
+        aggregateSkipsFiles.removeAll()
         selection = nil
         hover = nil
         itemCountOverride = nil

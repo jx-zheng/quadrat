@@ -52,6 +52,22 @@ jobs:
           echo "path=$APP" >> "$GITHUB_OUTPUT"
           echo "bin=$APP/Contents/MacOS/Quadrat" >> "$GITHUB_OUTPUT"
 
+      - name: External open window check
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/quadrat-windows
+          xcrun swiftc -O -framework AppKit -o /tmp/quadrat-window-check scripts/window_launch_check.swift
+          /tmp/quadrat-window-check "${{ steps.app.outputs.path }}" /tmp/quadrat-windows
+          find /tmp/quadrat-windows -name '*.png' | sort
+
+      - name: Aggregate zoom snapshots
+        timeout-minutes: 3
+        run: |
+          mkdir -p /tmp/quadrat-aggregate
+          "${{ steps.app.outputs.bin }}" --aggregate-snapshot /tmp/quadrat-aggregate
+          find /tmp/quadrat-aggregate -name '*.png' | sort
+
       - name: Snapshot screens
         timeout-minutes: 5
         run: |
@@ -172,6 +188,8 @@ jobs:
             /tmp/quadrat-perf/time.txt
             /tmp/quadrat-leaks/leaks.txt
             /tmp/quadrat-pixel/leaf.png
+            /tmp/quadrat-windows/
+            /tmp/quadrat-aggregate/
           if-no-files-found: error
 
       - name: Upload messy fixture snapshots
@@ -458,6 +476,8 @@ jobs:
             mkdir -p "$dir"
             echo "=== $side pass $pass wide ==="
             "$bin" --zoom-wide --out "$dir/wide.json" > "$dir/stdout.txt" 2> "$dir/stderr.txt"
+            echo "=== $side pass $pass aggregate ==="
+            "$bin" --aggregate-zoom "$dir/aggregate.json" > "$dir/aggregate.stdout" 2> "$dir/aggregate.stderr" || true
           }
           for pass in 1 2 3; do
             run_one A "$TIP" "$pass"
