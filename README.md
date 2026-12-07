@@ -8,7 +8,7 @@ It reads sizes and does not upload them. Deleting goes through Finder's Trash.
 
 ## Layout
 
-- `App/` is the macOS app (XcodeGen, `project.yml`). Bundle id `com.kevinzheng.quadrat`, macOS 15, hardened runtime, not sandboxed.
+- `App/` is the macOS app (XcodeGen, `project.yml`). Bundle id `app.quadrat.Quadrat`, macOS 15, hardened runtime, not sandboxed.
 - `Packages/QuadratCore/` is the Swift package: the node arena, folding rule, scanner, squarified layout, and hit testing. It builds and tests on Linux.
 - `scripts/make_app_icon.py` draws the app icon. Concept C (cyan lens on a treemap) is the one in `App/Assets.xcassets`.
 - `scripts/install.sh` builds into `/tmp` and installs `~/Applications/Quadrat.app`.

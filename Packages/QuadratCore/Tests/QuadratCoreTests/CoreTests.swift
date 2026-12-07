@@ -945,7 +945,9 @@ final class ReadableTileTests: XCTestCase {
         )
         assertNoLargeSlab(layout, minimumArea: 8_000)
         let labels = layout.nodes.filter { $0.width > 1 && $0.showsLabel }.map(\.label)
-        XCTAssertTrue(labels.contains { $0.contains("Cryptex") || $0.contains("iOS") }, "runtime children \(labels)")
+        XCTAssertTrue(labels.contains { $0.contains("Cryptex") }, "runtime children \(labels)")
+        XCTAssertTrue(labels.contains { $0.contains("version.plist") }, "runtime children \(labels)")
+        XCTAssertFalse(labels.contains { $0 == "com-apple" || $0.hasPrefix("com-apple ") }, "shortened header \(labels)")
         if let watch = layout.nodes.first(where: { $0.width > 1 && store.name(of: $0.id).contains("watchOS") }) {
             let drilled = TreemapLayout.build(
                 store: store, rootID: watch.id, width: 1440, height: 900,
@@ -953,6 +955,53 @@ final class ReadableTileTests: XCTestCase {
             )
             assertNoLargeSlab(drilled, minimumArea: 8_000)
         }
+        func node(named name: String, under parent: UInt32) -> UInt32? {
+            var found: UInt32?
+            store.forEachChild(parent) { child in
+                if store.name(of: child) == name { found = child }
+            }
+            return found
+        }
+        if let system = node(named: "System", under: root),
+           let library = node(named: "Library", under: system),
+           let assets = node(named: "AssetsV2", under: library) {
+            let drilled = TreemapLayout.build(
+                store: store, rootID: assets, width: 1440, height: 900,
+                options: .browsing(metric: .allocated, zoomed: true)
+            )
+            let drillLabels = drilled.nodes.filter { $0.width > 1 && $0.showsLabel }.map(\.label)
+            XCTAssertTrue(drillLabels.contains { $0.contains("tvOS") && $0.contains("Cryptex") } || drillLabels.contains { $0.contains("version.plist") }, "tvOS drill \(drillLabels)")
+            XCTAssertFalse(drillLabels.contains { $0 == "com-apple" || $0.hasPrefix("com-apple ") }, "drill header \(drillLabels)")
+        }
+    }
+
+    func testSimulatorCacheNamesItsLargestChildren() {
+        var store = NodeStore()
+        func dir(_ parent: UInt32, _ name: String) -> UInt32 {
+            store.addNode(parent: parent, name: name, allocBytes: 0, logicalBytes: 0, kind: .developer, flags: .directory)
+        }
+        func file(_ parent: UInt32, _ name: String, _ gb: Double) {
+            let bytes = UInt64(gb * 1_000_000_000)
+            _ = store.addNode(parent: parent, name: name, allocBytes: bytes, logicalBytes: bytes, kind: .developer, flags: [])
+        }
+        let root = store.addRoot(name: "Macintosh HD", kind: .system)
+        let sim = dir(root, "CoreSimulator")
+        let caches = dir(sim, "Caches")
+        let runtime = dir(caches, "A1B2C3D4-1111-4222-8333-0000000000AA")
+        let build = dir(runtime, "24H232")
+        for index in 0..<20 {
+            let child = dir(build, "SymbolCache\(index)")
+            file(child, "data", index == 0 ? 20 : 1.8)
+        }
+        store.recomputeAll()
+        store.setItemCount(build, 5_000)
+        let layout = TreemapLayout.build(
+            store: store, rootID: build, width: 800, height: 600,
+            options: .browsing(metric: .allocated, zoomed: true)
+        )
+        let labels = layout.nodes.filter { $0.width > 1 && $0.showsLabel }.map(\.label)
+        XCTAssertTrue(labels.contains { $0.contains("SymbolCache0") }, "labels \(labels)")
+        XCTAssertFalse(labels.contains { $0.contains("20 smaller items") }, "labels \(labels)")
     }
 
     private func assertNoLargeSlab(_ layout: TreemapLayout, minimumArea: Double, file: StaticString = #filePath, line: UInt = #line) {
@@ -1435,19 +1484,19 @@ final class SimulatorDeviceNameTests: XCTestCase {
     }
 
     func testWatchAndTVHeadersKeepTheProductToken() {
-        for name in [
-            "com_apple_MobileAsset_watchOSSimulatorRuntime",
-            "com_apple_MobileAsset_appleTVOSSimulatorRuntime",
-        ] {
+        let cases = [
+            ("com_apple_MobileAsset_watchOSSimulatorRuntime", "watchos"),
+            ("com_apple_MobileAsset_appleTVOSSimulatorRuntime", "tvos"),
+            ("com_apple_MobileAsset_xrOSSimulatorRuntime", "xros"),
+            ("com_apple_MobileAsset_iOSSimulatorRuntime", "ios"),
+        ]
+        for (name, token) in cases {
             let drawn = LabelFit.render(
                 name: name, sizeText: "15.0 GB", tileWidth: 280, tileHeight: 80, header: 0
             )
             let shown = drawn?.nameLines.joined() ?? ""
-            XCTAssertNotEqual(shown, "com-apple", name)
-            XCTAssertTrue(
-                shown.lowercased().contains("watchos") || shown.lowercased().contains("tvos"),
-                "\(name) -> \(shown)"
-            )
+            XCTAssertFalse(shown == "com-apple" || shown.hasPrefix("com-apple"), "\(name) -> \(shown)")
+            XCTAssertTrue(shown.lowercased().contains(token), "\(name) -> \(shown)")
         }
     }
 }

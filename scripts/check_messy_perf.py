@@ -37,14 +37,19 @@ def main() -> None:
         f"pixels {report.get('pixelHits')}/{report.get('pixelChecks')}"
     )
     first = report.get("zoomFirstTryMs") or []
-    if first:
-        ordered = sorted(first)
-        over = [round(v, 3) for v in ordered if v > 8]
-        print(
-            f"zoom first-try n={len(ordered)} min {ordered[0]:.3f} "
-            f"p50 {report.get('zoomP50Ms', 0):.3f} p99 {report['zoomP99Ms']:.3f} "
-            f"max {report.get('zoomMaxMs', ordered[-1]):.3f} over8 {over}"
-        )
+    repeats = report.get("zoomRepeatMs") or []
+    if first or repeats:
+        def stats(name, values):
+            if not values:
+                print(f"zoom {name} n=0")
+                return
+            ordered = sorted(values)
+            over = [round(v, 3) for v in ordered if v > 8]
+            print(f"zoom {name} n={len(ordered)} min {ordered[0]:.3f} max {ordered[-1]:.3f} over8 {over}")
+        stats("first-try", first)
+        stats("repeat", repeats)
+        print(f"zoom combined p50 {report.get('zoomP50Ms', 0):.3f} p99 {report['zoomP99Ms']:.3f}")
+        assert not any(v > 8 for v in list(first) + list(repeats)), "zoom sample over 8 ms"
     else:
         print(f"zoom p50 {report.get('zoomP50Ms', 0):.3f} ms p99 {report['zoomP99Ms']:.3f} ms n={report['zoomSamples']} spikes {report.get('zoomSpikes', [])}")
     print(f"layout {report['layoutMs']:.3f} ms")
@@ -75,7 +80,7 @@ def main() -> None:
     assert present["p50"] <= frame + 5, "e2e present p50"
     assert present["p99"] <= 2 * frame + 0.05, "e2e present p99"
     assert report["zoomP99Ms"] < 8, "zoom p99"
-    assert report["peakRSSBytes"] < 100 * 1024 * 1024, "footprint"
+    assert report["peakRSSBytes"] <= 44 * 1024 * 1024, "footprint"
     assert scan["itemsPerSecond"] >= 250_000, "scan rate"
     assert report["layoutMs"] < 50, "layout"
     assert report["backingScale"] >= 2, "backing scale"

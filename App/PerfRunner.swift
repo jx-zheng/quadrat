@@ -325,6 +325,7 @@ enum RenderBench {
         var zoomP99Ms: Double
         var zoomSpikes: [Double] = []
         var zoomFirstTryMs: [Double] = []
+        var zoomRepeatMs: [Double] = []
         var zoomMaxMs: Double = 0
         var hoverSamples: Int
         var zoomSamples: Int
@@ -350,6 +351,7 @@ enum RenderBench {
                 "zoomMaxMs": zoomMaxMs,
                 "zoomSpikes": zoomSpikes,
                 "zoomFirstTryMs": zoomFirstTryMs,
+                "zoomRepeatMs": zoomRepeatMs,
                 "zoomSamples": zoomSamples,
                 "layoutMs": layoutMs,
                 "backingScale": backingScale,
@@ -511,39 +513,28 @@ enum RenderBench {
             CATransaction.commit()
             return ms
         }
-        // Two layout passes, then several switches through the same transaction
-        // the timed samples use. The window stays off-screen here; ordering it
-        // on pushed the whole-process footprint over 100 MB. A slow first try is kept.
-        for _ in 0..<2 {
-            for target in targets {
-                for metric in [SizeMetric.allocated, SizeMetric.logical] {
-                    let picture = MapPicture.make(
-                        store: store, root: target, width: width, height: height,
-                        metric: metric, scanned: nil, volumeUsed: nil, zoomed: true
-                    )
-                    view.show(picture: picture, scheme: .light)
-                    CATransaction.flush()
-                }
-            }
+        // The window is on screen before any zoom picture is built. A 1440×900
+        // view at 2x is about 21 MB per backing buffer, which is why ordering the
+        // window on raised the whole-process footprint. The first sample of each
+        // picture is that first flushed zoom. Nothing is thrown away.
+        window.orderFrontRegardless()
+        let pictures: [(UInt32, SizeMetric)] = targets.flatMap { target in
+            [SizeMetric.allocated, SizeMetric.logical].map { (target, $0) }
         }
-        for target in targets {
-            for metric in [SizeMetric.allocated, SizeMetric.logical] {
-                _ = timeZoom(target: target, metric: metric)
-                _ = timeZoom(target: target, metric: metric)
-            }
+        var firstTries: [Double] = []
+        var repeatTries: [Double] = []
+        firstTries.reserveCapacity(pictures.count)
+        for (target, metric) in pictures {
+            firstTries.append(timeZoom(target: target, metric: metric))
         }
-        var zoomTimes: [Double] = []
-        zoomTimes.reserveCapacity(zoomSamples)
-        // Stay on one folder for a short run, the way a zoom leaves that folder open.
-        // Each new folder is still a first try and is flushed. Repeating the same
-        // picture does not flush.
-        let repeats = 10
-        let groupCount = max(targets.count, 1)
-        for sample in 0..<zoomSamples {
-            let block = sample / repeats
-            let target = targets[block % groupCount]
-            let metric: SizeMetric = block.isMultiple(of: 2) ? .allocated : .logical
-            zoomTimes.append(timeZoom(target: target, metric: metric))
+        var zoomTimes = firstTries
+        var cursor = 0
+        while zoomTimes.count < zoomSamples, !pictures.isEmpty {
+            let (target, metric) = pictures[cursor % pictures.count]
+            let ms = timeZoom(target: target, metric: metric)
+            repeatTries.append(ms)
+            zoomTimes.append(ms)
+            cursor += 1
         }
         let zoomSpikeTimes = zoomTimes.filter { $0 > 8 }
         // Zoom replaced the picture the sample points were chosen for. Put that picture
@@ -579,7 +570,8 @@ enum RenderBench {
             zoomP50Ms: percentile(zoomTimes, 0.50),
             zoomP99Ms: percentile(zoomTimes, 0.99),
             zoomSpikes: zoomSpikeTimes,
-            zoomFirstTryMs: zoomTimes,
+            zoomFirstTryMs: firstTries,
+            zoomRepeatMs: repeatTries,
             zoomMaxMs: zoomTimes.max() ?? 0,
             hoverSamples: hoverTimes.count,
             zoomSamples: zoomTimes.count,

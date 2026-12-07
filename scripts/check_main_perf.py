@@ -57,15 +57,20 @@ def main() -> None:
         f"scale {frames['backingScale']} draws {frames['hoverDrawCount']}"
     )
     first = frames.get("zoomFirstTryMs") or []
-    if first:
-        ordered = sorted(first)
-        over = [round(v, 3) for v in ordered if v > 8]
-        print(
-            f"zoom first-try n={len(ordered)} min {ordered[0]:.3f} "
-            f"p50 {frames.get('zoomP50Ms', 0):.3f} p99 {frames['zoomP99Ms']:.3f} "
-            f"max {frames.get('zoomMaxMs', ordered[-1]):.3f} over8 {over}"
-        )
-    assert peak < 100 * 1024 * 1024, "root footprint is over 100 MB"
+    repeats = frames.get("zoomRepeatMs") or []
+    if first or repeats:
+        def stats(name, values):
+            if not values:
+                print(f"zoom {name} n=0")
+                return
+            ordered = sorted(values)
+            over = [round(v, 3) for v in ordered if v > 8]
+            print(f"zoom {name} n={len(ordered)} min {ordered[0]:.3f} max {ordered[-1]:.3f} over8 {over}")
+        stats("first-try", first)
+        stats("repeat", repeats)
+        print(f"zoom combined p50 {frames.get('zoomP50Ms', 0):.3f} p99 {frames['zoomP99Ms']:.3f}")
+        assert not any(v > 8 for v in list(first) + list(repeats)), "zoom sample over 8 ms"
+    assert peak <= 44 * 1024 * 1024, "root footprint is over 44 MiB"
     assert resident < 170 * 1024 * 1024, "root resident size regressed"
     assert rate >= 250000, "directory scan is slower than 250k items/s"
     assert handler["samples"] >= 500

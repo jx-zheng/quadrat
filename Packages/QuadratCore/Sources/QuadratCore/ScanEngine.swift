@@ -162,7 +162,7 @@ public final class ScanEngine {
             drain(worker: 0)
         } else {
             let group = DispatchGroup()
-            let pool = DispatchQueue(label: "com.kevinzheng.quadrat.scan", qos: .userInitiated, attributes: .concurrent)
+            let pool = DispatchQueue(label: "app.quadrat.Quadrat.scan", qos: .userInitiated, attributes: .concurrent)
             for worker in 0..<workerCount {
                 group.enter()
                 pool.async {

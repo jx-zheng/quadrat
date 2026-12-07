@@ -1,6 +1,6 @@
 name: Quadrat
 options:
-  bundleIdPrefix: com.kevinzheng
+  bundleIdPrefix: app.quadrat
   deploymentTarget:
     macOS: "15.0"
   createIntermediateGroups: true
@@ -29,7 +29,7 @@ targets:
         product: QuadratCore
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.kevinzheng.quadrat
+        PRODUCT_BUNDLE_IDENTIFIER: app.quadrat.Quadrat
         PRODUCT_NAME: Quadrat
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: App/Info.plist

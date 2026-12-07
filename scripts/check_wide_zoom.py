@@ -9,16 +9,23 @@ import sys
 def main() -> None:
     report = json.load(open(sys.argv[1]))
     first = report.get("zoomFirstTryMs") or []
-    if first:
-        ordered = sorted(first)
-        over = [round(v, 3) for v in ordered if v > 8]
+    repeats = report.get("zoomRepeatMs") or []
+    if first or repeats:
+        def stats(name, values):
+            if not values:
+                print(f"wide zoom {name} n=0")
+                return
+            ordered = sorted(values)
+            over = [round(v, 3) for v in ordered if v > 8]
+            print(f"wide zoom {name} n={len(ordered)} min {ordered[0]:.3f} max {ordered[-1]:.3f} over8 {over}")
+        stats("first-try", first)
+        stats("repeat", repeats)
         print(
-            f"wide zoom first-try n={len(ordered)} min {ordered[0]:.3f} "
-            f"p50 {report.get('zoomP50Ms', 0):.3f} p99 {report['zoomP99Ms']:.3f} "
-            f"max {report.get('zoomMaxMs', ordered[-1]):.3f} over8 {over} "
+            f"wide zoom combined p50 {report.get('zoomP50Ms', 0):.3f} p99 {report['zoomP99Ms']:.3f} "
             f"targets {report.get('zoomTargets')} "
             f"children {report['wideChildren']} dirs {report['wideDirectories']}"
         )
+        assert not any(v > 8 for v in list(first) + list(repeats)), "zoom sample over 8 ms"
     else:
         print(
             f"wide zoom p50 {report.get('zoomP50Ms', 0):.3f} ms "

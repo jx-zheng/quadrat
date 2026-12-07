@@ -247,6 +247,7 @@ public struct TreemapLayout: Equatable, Sendable {
         for _ in 0..<4 {
             var opened = false
             var openedBudget = 4
+            var freeOpens = 0
             // Largest empty bodies first, so a 15 GB runtime is not skipped because a
             // smaller tile was opened earlier in index order.
             let order = nodes.indices.sorted {
@@ -254,7 +255,10 @@ public struct TreemapLayout: Equatable, Sendable {
             }
             for index in order {
                 let chainTile = nodes[index].label.contains(" / ")
-                if openedBudget == 0 && !chainTile { break }
+                let free = Self.smallEnoughToOpen(store: store, id: nodes[index].id)
+                if openedBudget == 0 && !chainTile && !(free && freeOpens < 8) {
+                    continue
+                }
                 let node = nodes[index]
                 guard node.depth > 0, node.width > 1, node.height > 1 else { continue }
                 let share = node.width * node.height / rootArea
@@ -321,11 +325,30 @@ public struct TreemapLayout: Equatable, Sendable {
                 depth: node.depth, header: header
             ) {
                 opened = true
-                if !chainTile { openedBudget -= 1 }
+                // A runtime or a cache of a few named children still opens after the
+                // budget is spent. A wide folder stays capped so zoom does not walk it.
+                if !chainTile && !Self.smallEnoughToOpen(store: store, id: node.id) {
+                    openedBudget -= 1
+                } else if openedBudget == 0 {
+                    freeOpens += 1
+                }
             }
             }
             if !opened { break }
         }
+    }
+
+    /// A folder this small can be opened after the large-tile budget is spent.
+    /// Wider folders stay on the budget so a zoom does not walk them.
+    private static func smallEnoughToOpen(store: NodeStore, id: UInt32) -> Bool {
+        guard store.isDirectory(id), Int(id) < store.firstChild.count else { return false }
+        var direct = 0
+        var cursor = store.firstChild[Int(id)]
+        while cursor != 0, direct <= 24, Int(cursor) < store.nextSibling.count {
+            direct += 1
+            cursor = store.nextSibling[Int(cursor)]
+        }
+        return direct > 0 && direct <= 24
     }
 
     /// A visible tile must draw a full name and size. Try a shorter name or drop the
@@ -1436,7 +1459,10 @@ public struct TreemapLayout: Equatable, Sendable {
         // A wide folder's tail is hundreds of entries. Naming them is the demo
         // Library case, not a zoom of the messy fixture, and the search is expensive.
         let parentItems = Int(parent) < store.itemCount.count ? Int(store.itemCount[Int(parent)]) : 0
-        let shortTail = shelvedDirs.count + shelvedFiles.count <= 80 && parentItems <= 2_000
+        let shelved = shelvedDirs.count + shelvedFiles.count
+        // A cache of about twenty named children is still named when the folder
+        // holds thousands of nested files. A wide directory's tail is not.
+        let shortTail = shelved <= 30 || (shelved <= 80 && parentItems <= 2_000)
         let alreadyShown = Set(boxes.map(\.id))
         shelvedFiles.removeAll { alreadyShown.contains($0.id) }
         shelvedDirs.removeAll { alreadyShown.contains($0.id) }

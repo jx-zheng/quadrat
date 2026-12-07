@@ -253,16 +253,11 @@ public enum LabelFit {
     }
 
     /// Drops a long alphanumeric tail after `-` or `_`. The kept piece is a whole token.
-    /// A watchOS or tvOS runtime keeps that product token, so the header is not `com-apple`.
+    /// A simulator runtime keeps its product token, so the header is `xrOS` rather than `com-apple`.
     private static func readablePrefix(_ name: String) -> String? {
         let pieces = name.split(whereSeparator: { $0 == "-" || $0 == "_" }).map(String.init)
         guard pieces.count >= 2 else { return nil }
-        // Hash names never contain this, so the extra scan stays off the zoom path.
-        if name.contains("OS") || name.contains("os"),
-           let product = pieces.first(where: { piece in
-               let lower = piece.lowercased()
-               return lower.contains("watchos") || lower.contains("tvos")
-           }) {
+        if name.contains("OS") || name.contains("os"), let product = productToken(in: pieces) {
             return product
         }
         let kept = pieces.filter { piece in
@@ -270,7 +265,21 @@ public enum LabelFit {
             return !hashLike
         }
         guard !kept.isEmpty, kept.count < pieces.count else { return nil }
+        let vendor = Set(["com", "apple"])
+        if kept.allSatisfy({ vendor.contains($0.lowercased()) }) { return nil }
         return kept.joined(separator: "-")
+    }
+
+    /// `com_apple_MobileAsset_xrOSSimulatorRuntime` displays as `xrOS`.
+    private static func productToken(in pieces: [String]) -> String? {
+        for piece in pieces {
+            let lower = piece.lowercased()
+            if lower.contains("xros") { return "xrOS" }
+            if lower.contains("watchos") { return "watchOS" }
+            if lower.contains("tvos") || lower.contains("appletv") { return "tvOS" }
+            if lower.contains("ios") { return "iOS" }
+        }
+        return nil
     }
 
     private static func wrap(_ name: String, available: Double, maxLines: Int) -> [String]? {

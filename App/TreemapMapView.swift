@@ -14,7 +14,7 @@ struct HoverCardCopy {
 /// Each tile is its own layer: a rounded rect fill, optional vector hatch, and a text layer.
 /// Hover only moves the highlight layer. Nothing here assigns a contents image.
 final class TreemapMapView: NSView {
-    static let signposter = OSSignposter(subsystem: "com.kevinzheng.quadrat", category: "treemap")
+    static let signposter = OSSignposter(subsystem: "app.quadrat.Quadrat", category: "treemap")
 
     var backingScale: CGFloat = 2
     var drawRects: [NSRect] = []
