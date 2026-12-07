@@ -49,6 +49,11 @@ def main() -> None:
         stats("first-try", first)
         stats("repeat", repeats)
         print(f"zoom combined p50 {report.get('zoomP50Ms', 0):.3f} p99 {report['zoomP99Ms']:.3f}")
+        print(
+            f"window offscreen {report.get('windowOffscreenBytes', 0)} "
+            f"onscreen {report.get('windowOnscreenBytes', 0)} "
+            f"backingStoreOneBuffer {report.get('backingStoreBytes', 0)}"
+        )
         assert not any(v > 8 for v in list(first) + list(repeats)), "zoom sample over 8 ms"
     else:
         print(f"zoom p50 {report.get('zoomP50Ms', 0):.3f} ms p99 {report['zoomP99Ms']:.3f} ms n={report['zoomSamples']} spikes {report.get('zoomSpikes', [])}")

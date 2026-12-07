@@ -327,6 +327,9 @@ enum RenderBench {
         var zoomFirstTryMs: [Double] = []
         var zoomRepeatMs: [Double] = []
         var zoomMaxMs: Double = 0
+        var windowOffscreenBytes: UInt64 = 0
+        var windowOnscreenBytes: UInt64 = 0
+        var backingStoreBytes: UInt64 = 0
         var hoverSamples: Int
         var zoomSamples: Int
         var layoutMs: Double = 0
@@ -352,6 +355,9 @@ enum RenderBench {
                 "zoomSpikes": zoomSpikes,
                 "zoomFirstTryMs": zoomFirstTryMs,
                 "zoomRepeatMs": zoomRepeatMs,
+                "windowOffscreenBytes": windowOffscreenBytes,
+                "windowOnscreenBytes": windowOnscreenBytes,
+                "backingStoreBytes": backingStoreBytes,
                 "zoomSamples": zoomSamples,
                 "layoutMs": layoutMs,
                 "backingScale": backingScale,
@@ -513,11 +519,18 @@ enum RenderBench {
             CATransaction.commit()
             return ms
         }
-        // The window is on screen before any zoom picture is built. A 1440×900
-        // view at 2x is about 21 MB per backing buffer, which is why ordering the
-        // window on raised the whole-process footprint. The first sample of each
-        // picture is that first flushed zoom. Nothing is thrown away.
+        // The window is on screen before any zoom picture is built. The first
+        // sample of each picture is that first flushed zoom. Nothing is thrown away.
+        let offscreenBytes = ResidentMemory.currentBytes()
         window.orderFrontRegardless()
+        CATransaction.flush()
+        let onscreenBytes = ResidentMemory.currentBytes()
+        let pixelsWide = width * Double(view.resolvedScale)
+        let pixelsHigh = height * Double(view.resolvedScale)
+        let oneBuffer = UInt64(max(0, pixelsWide * pixelsHigh * 4))
+        FileHandle.standardError.write(Data(
+            "window footprint offscreen \(offscreenBytes) onscreen \(onscreenBytes) delta \(onscreenBytes > offscreenBytes ? onscreenBytes - offscreenBytes : 0) backingStoreOneBuffer \(oneBuffer)\n".utf8
+        ))
         let pictures: [(UInt32, SizeMetric)] = targets.flatMap { target in
             [SizeMetric.allocated, SizeMetric.logical].map { (target, $0) }
         }
@@ -573,6 +586,9 @@ enum RenderBench {
             zoomFirstTryMs: firstTries,
             zoomRepeatMs: repeatTries,
             zoomMaxMs: zoomTimes.max() ?? 0,
+            windowOffscreenBytes: offscreenBytes,
+            windowOnscreenBytes: onscreenBytes,
+            backingStoreBytes: oneBuffer,
             hoverSamples: hoverTimes.count,
             zoomSamples: zoomTimes.count,
             layoutMs: layoutMs,

@@ -25,6 +25,11 @@ def main() -> None:
             f"targets {report.get('zoomTargets')} "
             f"children {report['wideChildren']} dirs {report['wideDirectories']}"
         )
+        print(
+            f"window offscreen {report.get('windowOffscreenBytes', 0)} "
+            f"onscreen {report.get('windowOnscreenBytes', 0)} "
+            f"backingStoreOneBuffer {report.get('backingStoreBytes', 0)}"
+        )
         assert not any(v > 8 for v in list(first) + list(repeats)), "zoom sample over 8 ms"
     else:
         print(

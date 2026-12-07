@@ -69,6 +69,11 @@ def main() -> None:
         stats("first-try", first)
         stats("repeat", repeats)
         print(f"zoom combined p50 {frames.get('zoomP50Ms', 0):.3f} p99 {frames['zoomP99Ms']:.3f}")
+        print(
+            f"window offscreen {frames.get('windowOffscreenBytes', 0)} "
+            f"onscreen {frames.get('windowOnscreenBytes', 0)} "
+            f"backingStoreOneBuffer {frames.get('backingStoreBytes', 0)}"
+        )
         assert not any(v > 8 for v in list(first) + list(repeats)), "zoom sample over 8 ms"
     assert peak <= 44 * 1024 * 1024, "root footprint is over 44 MiB"
     assert resident < 170 * 1024 * 1024, "root resident size regressed"
