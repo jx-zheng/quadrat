@@ -308,7 +308,9 @@ public final class ScanEngine {
             }
 
             let duplicate = entry.linkCount > 1 && !self.links.insertFirst(device: entry.device, file: entry.fileID)
-            if entry.allocBytes >= Folding.minimumKeepBytes {
+            let lowerName = name.lowercased()
+            let runtimeFile = lowerName == "version.plist" || lowerName.contains("cryptex")
+            if runtimeFile || entry.allocBytes >= Folding.minimumKeepBytes {
                 largeFiles.append((entry.materialized(), duplicate))
                 return
             }

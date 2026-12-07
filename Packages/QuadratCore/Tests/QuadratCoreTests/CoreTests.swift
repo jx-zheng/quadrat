@@ -1524,7 +1524,8 @@ final class SimulatorDeviceNameTests: XCTestCase {
             let runtime = dir(assets, folder)
             let nested = dir(dir(runtime, "AssetData"), "047-hash")
             file(nested, image, gb * 0.6)
-            file(nested, "version.plist", gb * 0.25)
+            // The real plist is a few kilobytes. It still has to draw a full-width label.
+            file(nested, "version.plist", 4_096.0 / 1_000_000_000)
             file(nested, "Restore.plist", gb * 0.15)
         }
         store.recomputeAll()
@@ -1538,6 +1539,12 @@ final class SimulatorDeviceNameTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(labels.filter { $0.contains("Cryptex") }.count, 2, "labels \(labels)")
         XCTAssertTrue(labels.contains { $0.contains("version.plist") }, "labels \(labels)")
         XCTAssertFalse(labels.contains { $0.contains("com_apple_MobileAsset_appleTV") }, "labels \(labels)")
+        let bands = layout.nodes.filter { $0.showsLabel && $0.label.contains("version.plist") }
+        XCTAssertGreaterThanOrEqual(bands.count, 2, "labels \(labels)")
+        for band in bands {
+            XCTAssertGreaterThanOrEqual(band.width, 120, "version band \(band.width)x\(band.height)")
+            XCTAssertGreaterThanOrEqual(band.height, 40, "version band \(band.width)x\(band.height)")
+        }
     }
 }
 

@@ -944,8 +944,9 @@ public struct TreemapLayout: Equatable, Sendable {
         keepLargest(&foldedFiles, limit: 64)
         pull(&foldedDirs, bytes: &dirTailBytes, count: &dirTailCount)
         pull(&foldedFiles, bytes: &fileTailBytes, count: &fileTailCount)
-        let folderName = store.name(of: id)
-        if folderName.contains("MobileAsset") || folderName.contains("SimulatorRuntime") {
+        // Chain collapse lays out the hash folder under the runtime, so the leaf name
+        // is not MobileAsset. Walk ancestors and pin the files from there.
+        if underRuntime(store: store, id: id) {
             let pins = runtimePins(store: store, id: id)
             let hasCryptex = pins.contains { store.name(of: $0.id).lowercased().contains("cryptex") }
             let hasVersion = pins.contains { store.name(of: $0.id).lowercased() == "version.plist" }
@@ -978,6 +979,21 @@ public struct TreemapLayout: Equatable, Sendable {
         )
     }
 
+    /// True when this folder is a simulator runtime or sits under one.
+    private func underRuntime(store: NodeStore, id: UInt32) -> Bool {
+        var current = id
+        var steps = 0
+        while current != 0, steps < 8, Int(current) < store.parent.count {
+            let name = store.name(of: current)
+            if name.contains("MobileAsset") || name.contains("SimulatorRuntime") { return true }
+            let parent = store.parent[Int(current)]
+            if parent == current { return false }
+            current = parent
+            steps += 1
+        }
+        return false
+    }
+
     /// Cryptex and version.plist live a few folders under the runtime. They are the tiles.
     private func runtimePins(store: NodeStore, id: UInt32) -> [Squarify.Item] {
         var pins: [Squarify.Item] = []
@@ -986,8 +1002,9 @@ public struct TreemapLayout: Equatable, Sendable {
             store.forEachChild(node) { child in
                 let lower = store.name(of: child).lowercased()
                 if !store.isDirectory(child), lower.contains("cryptex") || lower == "version.plist" {
-                    let weight = Double(store.bytes(child, options.metric))
-                    if weight > 0, !pins.contains(where: { $0.id == child }) {
+                    // A kept plist can be a few kilobytes. Give it a weight so it is still a tile.
+                    let weight = max(1, Double(store.bytes(child, options.metric)))
+                    if !pins.contains(where: { $0.id == child }) {
                         pins.append(Squarify.Item(id: child, weight: weight))
                     }
                 } else if store.isDirectory(child) {
@@ -1167,6 +1184,31 @@ public struct TreemapLayout: Equatable, Sendable {
         var foldBytes = packed.foldBytes
         var filesCount = packed.filesCount
         var filesBytes = packed.filesBytes
+        if let version = named.first(where: { store.name(of: $0.id).lowercased() == "version.plist" }),
+           named.count <= 4, width >= 120, height > 100 {
+            // version.plist is a few kilobytes beside a multi-gigabyte Cryptex, so squarify
+            // gives it a sliver that cannot hold a label. A full-width band keeps the name.
+            let band = 44.0
+            let gap = options.gap
+            let topHeight = height - band - gap
+            if topHeight >= options.minTileHeight {
+                var topItems = named.filter { $0.id != version.id }
+                if filesCount > 0, filesBytes > 0 {
+                    topItems.append(Squarify.Item(id: TileFold.filesID(parent: parent), weight: filesBytes))
+                }
+                if foldCount > 0, foldBytes > 0 {
+                    topItems.append(Squarify.Item(id: TileFold.remainderID(parent: parent), weight: foldBytes))
+                }
+                var boxes = topItems.isEmpty
+                    ? []
+                    : Squarify.layout(items: topItems, x: x, y: y, width: width, height: topHeight, gap: gap)
+                boxes.append(LayoutBox(id: version.id, x: x, y: y + topHeight + gap, width: width, height: band))
+                return Covered(
+                    boxes: boxes, foldCount: foldCount, foldBytes: foldBytes,
+                    filesCount: filesCount, filesBytes: filesBytes
+                )
+            }
+        }
         func lay() -> [LayoutBox] {
             var batch = named
             if filesCount > 0, filesBytes > 0 {
