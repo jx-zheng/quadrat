@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 
 /// Launch the Release app and count its on-screen layer-0 windows.
@@ -138,16 +139,32 @@ enum LaunchCheck {
     }
 
     static func screenshot(_ window: VisibleWindow) -> CGImage? {
-        CGWindowListCreateImage(
-            CGRect.null,
-            .optionIncludingWindow,
-            window.id,
-            [.boundsIgnoreFraming, .bestResolution]
-        )
+        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("quadrat-window-\(window.id).png")
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        task.arguments = ["-x", "-o", "-l", String(window.id), url.path]
+        do { try task.run() } catch { return legacyCapture(window) }
+        task.waitUntilExit()
+        if task.terminationStatus == 0, let data = try? Data(contentsOf: url), let image = NSBitmapImageRep(data: data)?.cgImage {
+            return image
+        }
+        return legacyCapture(window)
+    }
+
+    /// The SDK marks CGWindowListCreateImage unavailable. The symbol is still in the window server.
+    static func legacyCapture(_ window: VisibleWindow) -> CGImage? {
+        typealias Create = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        guard let symbol = dlsym(dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW), "CGWindowListCreateImage") else {
+            return nil
+        }
+        let create = unsafeBitCast(symbol, to: Create.self)
+        let includingWindow: UInt32 = 8
+        let ignoreFrameAndBest: UInt32 = 1 | 8
+        return create(CGRect.null, includingWindow, window.id, ignoreFrameAndBest)?.takeRetainedValue()
     }
 
     static func isBlank(_ image: CGImage) -> Bool {
-        guard let rep = NSBitmapImageRep(cgImage: image) else { return true }
+        let rep = NSBitmapImageRep(cgImage: image)
         let width = rep.pixelsWide
         let height = rep.pixelsHigh
         guard width > 0, height > 0 else { return true }
