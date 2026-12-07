@@ -163,22 +163,25 @@ enum SnapshotRunner {
     static func renderSuite(into directory: String) {
         let folder = URL(fileURLWithPath: directory, isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        renderPair(path: "/", prefix: folder.appendingPathComponent("volume").path, drill: true)
-        renderPair(path: NSHomeDirectory(), prefix: folder.appendingPathComponent("home").path, drill: false)
+        let volumeOK = renderPair(path: "/", prefix: folder.appendingPathComponent("volume").path, drill: true)
+        let homeOK = renderPair(path: NSHomeDirectory(), prefix: folder.appendingPathComponent("home").path, drill: false)
+        if !volumeOK || !homeOK { exit(1) }
     }
 
-    private static func renderPair(path: String, prefix: String, drill: Bool) {
+    private static func renderPair(path: String, prefix: String, drill: Bool) -> Bool {
         let model = scannedModel(path: path)
+        var ok = true
         for scheme in [ColorScheme.light, ColorScheme.dark] {
             let name = scheme == .light ? "light" : "dark"
-            render(model: model, scheme: scheme, to: "\(prefix)-\(name).png")
+            ok = render(model: model, scheme: scheme, to: "\(prefix)-\(name).png") && ok
         }
-        guard drill, let target = largestDirectory(in: model) else { return }
+        guard drill, let target = largestDirectory(in: model) else { return ok }
         model.zoom(into: target)
         for scheme in [ColorScheme.light, ColorScheme.dark] {
             let name = scheme == .light ? "light" : "dark"
-            render(model: model, scheme: scheme, to: "\(prefix)-drill-\(name).png")
+            ok = render(model: model, scheme: scheme, to: "\(prefix)-drill-\(name).png") && ok
         }
+        return ok
     }
 
     private static func scannedModel(path: String) -> AppModel {
@@ -216,7 +219,8 @@ enum SnapshotRunner {
             .max { model.store.bytes($0, .allocated) < model.store.bytes($1, .allocated) }
     }
 
-    private static func render(model: AppModel, scheme: ColorScheme, to path: String) {
+    @discardableResult
+    private static func render(model: AppModel, scheme: ColorScheme, to path: String) -> Bool {
         NSApp.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
         let view = RootView(model: model)
             .frame(width: 1440, height: 900)
@@ -230,13 +234,15 @@ enum SnapshotRunner {
         // The output directory is named "volume", so match the file, not the folder.
         // Home and the drill are different pictures.
         if context.hasPrefix("volume-") && !context.contains("drill") {
-            requireNoLargeSlabs(model, context: context)
+            return requireNoLargeSlabs(model, context: context)
         }
+        return true
     }
 
     /// A drawn directory above this area whose body contains no labelled tile is a slab.
     /// The check reads the tiles that were painted, so a named header over an empty body fails.
-    private static func requireNoLargeSlabs(_ model: AppModel, context: String) {
+    @discardableResult
+    private static func requireNoLargeSlabs(_ model: AppModel, context: String) -> Bool {
         let tiles = model.picture.tiles.filter { $0.width > 1 && $0.height > 1 }
         // Large enough to be one of the runtime or simulator slabs. Smaller named
         // chains, such as AssetData / Restore inside an opened image, stay as they are.
@@ -270,8 +276,9 @@ enum SnapshotRunner {
                 FileHandle.standardError.write(Data("slab \(tile.name) \(Int(tile.width))x\(Int(tile.height)) in \(context)\n".utf8))
             }
         }
-        if found > 0 { exit(1) }
+        if found > 0 { return false }
         FileHandle.standardError.write(Data("slabs 0 in \(context)\n".utf8))
+        return true
     }
 
     /// Screen 4's title, sidebar, and footer are one used figure, and the percent is used/capacity.
