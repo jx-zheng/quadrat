@@ -196,8 +196,9 @@ final class TreemapMapView: NSView {
         max(backingScale, window?.backingScaleFactor ?? 1)
     }
 
-    func show(picture: MapPicture, scheme: ColorScheme) {
-        if picture == shownPicture, scheme == shownScheme { return }
+    @discardableResult
+    func show(picture: MapPicture, scheme: ColorScheme) -> Bool {
+        if picture == shownPicture, scheme == shownScheme { return false }
         shownPicture = picture
         shownScheme = scheme
         trackedCursor = nil
@@ -208,6 +209,7 @@ final class TreemapMapView: NSView {
             rects[tile.id] = CGRect(x: tile.x, y: tile.y, width: tile.width, height: tile.height)
         }
         applyTiles(picture.tiles, scheme: scheme)
+        return true
     }
 
     func highlight(id: UInt32?) {

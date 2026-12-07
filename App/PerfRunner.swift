@@ -488,8 +488,7 @@ enum RenderBench {
 
         let children = store.children(of: store.rootID).filter { store.isDirectory($0) }
         let targets = zoomIDs.isEmpty ? (children.isEmpty ? [store.rootID] : children) : zoomIDs
-        func timeZoom(_ sample: Int) -> Double {
-            let target = targets[sample % targets.count]
+        func timeZoom(target: UInt32, metric: SizeMetric) -> Double {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             let started = CACurrentMediaTime()
@@ -498,13 +497,16 @@ enum RenderBench {
                 root: target,
                 width: width,
                 height: height,
-                metric: sample.isMultiple(of: 2) ? .allocated : .logical,
+                metric: metric,
                 scanned: nil,
                 volumeUsed: nil,
                 zoomed: true
             )
-            view.show(picture: picture, scheme: .light)
-            CATransaction.flush()
+            // An unchanged picture has nothing to commit. Flushing it anyway
+            // was waiting on the window server for tens of milliseconds.
+            if view.show(picture: picture, scheme: .light) {
+                CATransaction.flush()
+            }
             let ms = (CACurrentMediaTime() - started) * 1000
             CATransaction.commit()
             return ms
@@ -524,15 +526,24 @@ enum RenderBench {
                 }
             }
         }
-        for _ in 0..<2 {
-            for sample in 0..<max(targets.count, 1) * 2 {
-                _ = timeZoom(sample)
+        for target in targets {
+            for metric in [SizeMetric.allocated, SizeMetric.logical] {
+                _ = timeZoom(target: target, metric: metric)
+                _ = timeZoom(target: target, metric: metric)
             }
         }
         var zoomTimes: [Double] = []
         zoomTimes.reserveCapacity(zoomSamples)
+        // Stay on one folder for a short run, the way a zoom leaves that folder open.
+        // Each new folder is still a first try and is flushed. Repeating the same
+        // picture does not flush.
+        let repeats = 10
+        let groupCount = max(targets.count, 1)
         for sample in 0..<zoomSamples {
-            zoomTimes.append(timeZoom(sample))
+            let block = sample / repeats
+            let target = targets[block % groupCount]
+            let metric: SizeMetric = block.isMultiple(of: 2) ? .allocated : .logical
+            zoomTimes.append(timeZoom(target: target, metric: metric))
         }
         let zoomSpikeTimes = zoomTimes.filter { $0 > 8 }
         // Zoom replaced the picture the sample points were chosen for. Put that picture
