@@ -155,6 +155,22 @@ enum SnapshotRunner {
             exit(1)
         }
         navShoot(model, folder, "sidebar")
+        let deep = deepNavigationModel()
+        for id in deep.chain {
+            deep.model.zoom(into: id)
+        }
+        let shown = CrumbLayout.collapse(
+            widths: deep.model.crumbSegments().map { CrumbMetrics.width($0.name) },
+            available: 640,
+            separator: CrumbMetrics.separator,
+            ellipsis: CrumbMetrics.ellipsis
+        )
+        let collapsed = shown.contains { if case .ellipsis = $0 { return true }; return false }
+        if !collapsed {
+            FileHandle.standardError.write(Data("deep breadcrumb did not collapse \(shown)\n".utf8))
+            exit(1)
+        }
+        navShoot(deep.model, folder, "deep")
     }
 
     private static func navShoot(_ model: AppModel, _ folder: URL, _ stage: String) {
@@ -191,6 +207,33 @@ enum SnapshotRunner {
         model.drawsTrafficLights = true
         model.rebuildPicture()
         return (model, users, me, library, developer)
+    }
+
+    private static func deepNavigationModel() -> (model: AppModel, chain: [UInt32]) {
+        var store = NodeStore()
+        let root = store.addRoot(name: "Macintosh HD", kind: .system)
+        let parts = [
+            "Users", "jxzheng", "Library", "Application Support", "Containers",
+            "com.apple.dt.Xcode", "DerivedData", "ModuleCache.noindex", "Documentation"
+        ]
+        var parent = root
+        var chain: [UInt32] = []
+        for name in parts {
+            let id = store.addNode(parent: parent, name: name, allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory)
+            chain.append(id)
+            parent = id
+        }
+        _ = store.addNode(parent: parent, name: "Notes", allocBytes: 2_000_000_000, logicalBytes: 2_000_000_000, kind: .documents, flags: [])
+        store.recomputeAll()
+        let model = AppModel()
+        model.store = store
+        model.phase = .map
+        model.viewport = CGSize(width: 1200, height: 760)
+        model.activeVolume = DemoDisk.volumes()[0]
+        model.displayRoot = "/"
+        model.drawsTrafficLights = true
+        model.rebuildPicture()
+        return (model, chain)
     }
 
     private static func roundTripModel() -> (model: AppModel, users: UInt32, me: UInt32) {

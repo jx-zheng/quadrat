@@ -1776,9 +1776,44 @@ final class NavigationJumpTests: XCTestCase {
 
     func testMultiLevelJump() {
         let segments = CrumbJump.segments(names: names, ids: ids)
-        XCTAssertEqual(CrumbJump.jump(segments: segments, index: 3), [2, 3, 4])
-        XCTAssertEqual(segments.map(\.name), names)
-        XCTAssertEqual(segments.filter(\.clickable).count, 4)
+        XCTAssertEqual(segments.count, 5)
+        let current: [UInt32] = [2, 3, 4, 5]
+        let move = CrumbJump.move(segments: segments, index: 1, currentStack: current)
+        XCTAssertEqual(move?.zoomStack, [2])
+        XCTAssertEqual(move?.forwardAppend, [5, 4, 3])
+        XCTAssertNil(CrumbJump.move(segments: segments, index: 4, currentStack: current))
+    }
+
+    func testRemainderBreadcrumbFallsBackWhenNamesAndIDsDisagree() {
+        let mismatched = CrumbJump.aligned(
+            names: ["Disk", "Folder", "12 smaller items"],
+            ids: [1, 2],
+            fallbackNames: ["Disk", "Folder"],
+            fallbackIDs: [1, 2]
+        )
+        XCTAssertEqual(mismatched.names, ["Disk", "Folder"])
+        XCTAssertEqual(mismatched.ids, [1, 2])
+        let aligned = CrumbJump.aligned(
+            names: ["Disk", "Folder", "12 smaller items"],
+            ids: [1, 2, 0x8000_0002],
+            fallbackNames: ["Other"],
+            fallbackIDs: [9]
+        )
+        XCTAssertEqual(aligned.names, ["Disk", "Folder", "12 smaller items"])
+        XCTAssertEqual(aligned.ids, [1, 2, 0x8000_0002])
+    }
+
+    func testCrumbCollapse() {
+        let separator = 4.0
+        let mark = 10.0
+        let short = CrumbLayout.collapse(widths: [20, 20], available: 100, separator: separator, ellipsis: mark)
+        XCTAssertEqual(short, [.segment(0), .segment(1)])
+        let exact = CrumbLayout.collapse(widths: [20, 20, 20], available: 68, separator: separator, ellipsis: mark)
+        XCTAssertEqual(exact, [.segment(0), .segment(1), .segment(2)])
+        let overflow = CrumbLayout.collapse(widths: [20, 20, 20, 20, 20], available: 90, separator: separator, ellipsis: mark)
+        XCTAssertEqual(overflow, [.segment(0), .ellipsis(hidden: [1, 2]), .segment(3), .segment(4)])
+        let huge = CrumbLayout.collapse(widths: [500], available: 10, separator: separator, ellipsis: mark)
+        XCTAssertEqual(huge, [.segment(0)])
     }
 
     func testRootJumpAndCurrentSegmentIsANoOp() {

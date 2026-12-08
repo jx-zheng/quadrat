@@ -285,6 +285,15 @@ struct FullDiskAccessCard: View {
     }
 }
 
+enum CrumbMetrics {
+    static let separator = 18.0
+    static let ellipsis = 18.0
+    /// 12 pt semibold, plus the button's horizontal padding. Generous so the row collapses before it clips.
+    static func width(_ name: String) -> Double {
+        Double(name.count) * 7.6 + 8
+    }
+}
+
 /// One ancestor in the title path. The current segment is plain text, not this button.
 struct CrumbButton: View {
     var name: String
@@ -298,6 +307,7 @@ struct CrumbButton: View {
             Text(name)
                 .font(.system(size: 12, weight: .semibold))
                 .lineLimit(1)
+                .truncationMode(.middle)
         }
         .buttonStyle(CrumbButtonStyle(hovering: hovering || showsHover, scheme: scheme))
         .onHover { inside in
@@ -513,26 +523,10 @@ struct WorkspaceView: View {
                 .foregroundStyle(.secondary)
                 .padding(.trailing, 6)
             let segments = model.crumbSegments()
-            ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
-                if index > 0 {
-                    Text(" / ")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-                if segment.clickable {
-                    CrumbButton(
-                        name: segment.name,
-                        showsHover: model.crumbHoverPreview == index
-                    ) {
-                        model.jumpToCrumb(index)
-                    }
-                } else {
-                    Text(segment.name)
-                        .font(.system(size: 12, weight: .semibold))
-                        .lineLimit(1)
-                }
+            GeometryReader { geo in
+                crumbRow(segments, width: geo.size.width)
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .leading)
             }
-            Spacer()
             Text("Click to zoom")
                 .foregroundStyle(.secondary)
             Text("·")
@@ -556,6 +550,55 @@ struct WorkspaceView: View {
         .font(.system(size: 12))
         .padding(.horizontal, 12)
         .frame(height: 34)
+    }
+
+    private func crumbRow(_ segments: [CrumbSegment], width: Double) -> some View {
+        let widths = segments.map { CrumbMetrics.width($0.name) }
+        let slots = CrumbLayout.collapse(
+            widths: widths, available: max(0, width),
+            separator: CrumbMetrics.separator, ellipsis: CrumbMetrics.ellipsis
+        )
+        return HStack(spacing: 0) {
+            ForEach(Array(slots.enumerated()), id: \.offset) { offset, slot in
+                if offset > 0 {
+                    Text(" / ")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                switch slot {
+                case .segment(let index):
+                    let segment = segments[index]
+                    if segment.clickable {
+                        CrumbButton(
+                            name: segment.name,
+                            showsHover: model.crumbHoverPreview == index
+                        ) {
+                            model.jumpToCrumb(index)
+                        }
+                    } else {
+                        Text(segment.name)
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                case .ellipsis(let hidden):
+                    Menu {
+                        ForEach(hidden, id: \.self) { index in
+                            Button("Zoom to \(segments[index].name)") {
+                                model.jumpToCrumb(index)
+                            }
+                        }
+                    } label: {
+                        Text("…")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .accessibilityLabel("Hidden folders")
+                }
+            }
+        }
     }
 
     private var treemap: some View {

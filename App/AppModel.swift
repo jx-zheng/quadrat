@@ -300,16 +300,11 @@ final class AppModel: ObservableObject {
 
     /// One assignment of the zoom stack, then one picture rebuild.
     func jumpToCrumb(_ index: Int) {
-        guard let stack = CrumbJump.jump(segments: crumbSegments(), index: index) else { return }
-        if stack == zoomStack { return }
-        if stack.isEmpty {
-            zoomToRoot()
-            return
+        guard let move = CrumbJump.move(segments: crumbSegments(), index: index, currentStack: zoomStack) else { return }
+        if !move.forwardAppend.isEmpty {
+            forwardStack.append(contentsOf: move.forwardAppend)
         }
-        if zoomStack.starts(with: stack) {
-            forwardStack.append(contentsOf: zoomStack.dropFirst(stack.count).reversed())
-        }
-        zoomStack = stack
+        zoomStack = move.zoomStack
         selection = nil
         rebuildPicture()
     }
@@ -358,8 +353,9 @@ final class AppModel: ObservableObject {
             } else {
                 ids = store.chain(to: first) + zoomStack.dropFirst()
             }
-            if names.count == ids.count { return (names, ids) }
-            return (breadcrumbIDs.map { store.name(of: $0) }, breadcrumbIDs)
+            let plainIDs = breadcrumbIDs
+            let plainNames = plainIDs.map { store.name(of: $0) }
+            return CrumbJump.aligned(names: names, ids: ids, fallbackNames: plainNames, fallbackIDs: plainIDs)
         }
         let ids = breadcrumbIDs
         if ids.isEmpty, let name = activeVolume?.name, !name.isEmpty {
