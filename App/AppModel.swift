@@ -363,11 +363,18 @@ final class AppModel: ObservableObject {
         quickLook.toggle()
     }
 
-    func revealSelection() {
-        let id = selection ?? zoomID
-        if TileFold.isRemainder(id) || TileFold.isFiles(id) { return }
-        guard let url = url(for: id) else { return }
+    func canReveal(_ id: UInt32) -> Bool {
+        if TileFold.isRemainder(id) || TileFold.isFiles(id) { return false }
+        return url(for: id) != nil
+    }
+
+    func reveal(_ id: UInt32) {
+        guard canReveal(id), let url = url(for: id) else { return }
         RevealService.show(url)
+    }
+
+    func revealSelection() {
+        reveal(selection ?? zoomID)
     }
 
     func askTrash() {
@@ -469,14 +476,36 @@ final class AppModel: ObservableObject {
         let bytes = nodeBytes(id)
         let capacity = activeVolume?.capacity ?? 0
         let used = activeVolume?.used ?? nodeBytes(store.rootID)
-        let items = store.isDirectory(id) ? "\(ByteFormat.grouped(UInt64(store.itemCount[Int(id)]))) items" : "file"
-        let title = TileFold.isRemainder(id) ? displayName(of: id) : store.name(of: id)
+        let line = statusLine(for: id)
+        let items = line.kind
+        let title = line.title
         return HoverCardCopy(
-            title: title.isEmpty ? displayName(of: id) : title,
-            path: TileFold.isRemainder(id) ? "Items too small to draw on their own" : path(of: id),
+            title: title,
+            path: line.path,
             size: ByteFormat.bytes(bytes),
             meta: "\(ByteFormat.percent(bytes, of: capacity)) of disk · \(ByteFormat.percent(bytes, of: used)) of used · \(items)"
         )
+    }
+
+    /// The bottom bar and the hover card both read this. Size is the tile's own bytes.
+    func statusLine(for id: UInt32) -> (title: String, kind: String, path: String, bytes: UInt64) {
+        let bytes = nodeBytes(id)
+        if let copy = AggregateActions.statusCopy(
+            store: store, id: id,
+            count: picture.tiles.first(where: { $0.id == id })?.foldedCount ?? 0,
+            displayRoot: displayRoot.isEmpty ? "/" : displayRoot
+        ) {
+            let parent = TileFold.isFiles(id) ? TileFold.filesParent(id) : TileFold.remainderParent(id)
+            return (copy.title, copy.kind, path(of: parent), bytes)
+        }
+        let kind: String
+        if store.isDirectory(id) || store.flags(id).contains(.foldedAggregate) {
+            kind = "\(ByteFormat.grouped(UInt64(store.itemCount[Int(id)]))) items"
+        } else {
+            kind = "file"
+        }
+        let title = displayName(of: id)
+        return (title.isEmpty ? store.name(of: id) : title, kind, path(of: id), bytes)
     }
 
     func installKeyMonitor() {

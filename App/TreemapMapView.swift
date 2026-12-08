@@ -308,9 +308,15 @@ final class TreemapMapView: NSView {
             if index < tiles.count {
                 let tile = tiles[index]
                 let rect = CGRect(x: tile.x, y: tile.y, width: max(tile.width, 0), height: max(tile.height, 0))
-                let signature = "\(tile.id)|\(Int(rect.width.rounded()))|\(Int(rect.height.rounded()))|\(tile.header)|\(tile.name)|\(tile.sizeText)"
+                let signature = "\(tile.id)|\(Int(tile.x.rounded()))|\(Int(tile.y.rounded()))|\(Int(rect.width.rounded()))|\(Int(rect.height.rounded()))|\(tile.header)|\(tile.showsLabel)|\(tile.name)|\(tile.sizeText)"
                 if box.name == signature {
-                    box.isHidden = rect.width < 1 || rect.height < 1
+                    let hidden = rect.width < 1 || rect.height < 1
+                    box.isHidden = hidden
+                    // Zooming in hides the layers this view is not using, and leaves
+                    // their stamp in place. A matching stamp on the way back out still
+                    // has to show the text again.
+                    label.isHidden = hidden || !tile.showsLabel || tile.name.isEmpty
+                    band.isHidden = hidden || tile.header <= 1 || !tile.showsLabel
                     continue
                 }
                 box.name = signature
@@ -350,6 +356,7 @@ final class TreemapMapView: NSView {
                 box.isHidden = true
                 label.isHidden = true
                 band.isHidden = true
+                box.name = nil
             }
         }
         CATransaction.commit()
@@ -398,6 +405,16 @@ final class TreemapMapView: NSView {
         ).cgColor
         fillColors[key] = color
         return color
+    }
+
+    /// Labels that are on screen. A zoom out has to restore the ones a deeper picture hid.
+    func visibleLabelCount() -> Int {
+        labelLayers.reduce(0) { count, label in
+            guard !label.isHidden else { return count }
+            if let text = label.string as? String, !text.isEmpty { return count + 1 }
+            if let text = label.string as? NSAttributedString, text.length > 0 { return count + 1 }
+            return count
+        }
     }
 
     private func ensurePool(count: Int) {

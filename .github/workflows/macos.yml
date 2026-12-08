@@ -68,6 +68,13 @@ jobs:
           "${{ steps.app.outputs.bin }}" --aggregate-snapshot /tmp/quadrat-aggregate
           find /tmp/quadrat-aggregate -name '*.png' | sort
 
+      - name: Zoom out label snapshots
+        timeout-minutes: 3
+        run: |
+          mkdir -p /tmp/quadrat-roundtrip
+          "${{ steps.app.outputs.bin }}" --label-roundtrip /tmp/quadrat-roundtrip
+          find /tmp/quadrat-roundtrip -name '*.png' | sort
+
       - name: Snapshot screens
         timeout-minutes: 5
         run: |
@@ -190,6 +197,7 @@ jobs:
             /tmp/quadrat-pixel/leaf.png
             /tmp/quadrat-windows/
             /tmp/quadrat-aggregate/
+            /tmp/quadrat-roundtrip/
           if-no-files-found: error
 
       - name: Upload messy fixture snapshots

@@ -1646,21 +1646,143 @@ final class AggregateZoomTests: XCTestCase {
         XCTAssertEqual(AggregateActions.path(store: store, id: file, displayRoot: "/"), "/Folder/notes.txt")
         XCTAssertFalse(AggregateActions.canRevealOrTrash(id: remainder))
         XCTAssertTrue(AggregateActions.canRevealOrTrash(id: file))
+        let copy = AggregateActions.statusCopy(store: store, id: remainder, count: 66, displayRoot: "/")
+        XCTAssertEqual(copy?.title, "66 smaller items")
+        XCTAssertEqual(copy?.kind, "Group of 66 items")
+        XCTAssertEqual(copy?.parentPath, "/Folder")
+        XCTAssertFalse(copy?.kind.contains("file") ?? true)
+    }
+
+    func testAggregateLabelsMatchAfterZoomInAndBackOut() {
+        var store = NodeStore()
+        let root = store.addRoot(name: "Disk", kind: .system)
+        let folder = store.addNode(parent: root, name: "Folder", allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory)
+        for index in 0..<80 {
+            let dir = store.addNode(parent: folder, name: String(format: "dir-%02d", index), allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory)
+            let bytes = UInt64(80 - index) * 1_000_000
+            _ = store.addNode(parent: dir, name: "payload", allocBytes: bytes, logicalBytes: bytes, kind: .documents, flags: [])
+        }
+        store.recomputeAll()
+        let options = TreemapOptions.browsing(metric: .allocated, zoomed: true)
+        let before = TreemapLayout.build(store: store, rootID: folder, width: 240, height: 160, options: options)
+        let beforeStamps = Self.labelStamps(before)
+        XCTAssertFalse(beforeStamps.isEmpty)
+        guard let remainder = before.nodes.first(where: { $0.width > 1 && TileFold.isRemainder($0.id) }) else {
+            XCTFail("expected an aggregate")
+            return
+        }
+        let cut = AggregateTreemap.representedChildren(
+            store: store, parent: folder,
+            visibleIDs: before.nodes.filter { $0.width > 1 }.map(\.id)
+        )
+        let inside = AggregateTreemap.build(
+            store: store, parent: folder, generation: TileFold.aggregateGeneration(remainder.id),
+            excluded: Set(cut), skipLooseFiles: false,
+            width: 240, height: 160, metric: .allocated
+        )
+        XCTAssertFalse(Self.labelStamps(inside).isEmpty)
+        if let nested = inside.nodes.first(where: { $0.depth > 0 && $0.isRemainder && $0.width > 1 }) {
+            var next = Set(cut)
+            for node in inside.nodes where node.depth > 0 && !node.isRemainder { next.insert(node.id) }
+            let deeper = AggregateTreemap.build(
+                store: store, parent: folder, generation: TileFold.aggregateGeneration(nested.id),
+                excluded: next, skipLooseFiles: false,
+                width: 240, height: 160, metric: .allocated
+            )
+            XCTAssertFalse(deeper.nodes.filter { $0.depth > 0 && $0.width > 1 }.isEmpty)
+        }
+        let after = TreemapLayout.build(store: store, rootID: folder, width: 240, height: 160, options: options)
+        XCTAssertEqual(Self.labelStamps(after), beforeStamps)
+    }
+
+    private static func labelStamps(_ layout: TreemapLayout) -> [LabelStamp] {
+        LabelStamp.collect(layout)
+    }
+}
+
+final class LabelRoundTripTests: XCTestCase {
+    func testLabelsSurviveZoomInTwoLevelsAndBackOut() {
+        var store = NodeStore()
+        let root = store.addRoot(name: "Disk", kind: .system)
+        let users = store.addNode(parent: root, name: "Users", allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory)
+        let me = store.addNode(parent: users, name: "jxzheng", allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory)
+        let library = store.addNode(parent: me, name: "Library", allocBytes: 0, logicalBytes: 0, kind: .developer, flags: .directory)
+        _ = store.addNode(parent: library, name: "Mail", allocBytes: 8_000_000_000, logicalBytes: 8_000_000_000, kind: .documents, flags: [])
+        _ = store.addNode(parent: library, name: "Messages", allocBytes: 4_000_000_000, logicalBytes: 4_000_000_000, kind: .documents, flags: [])
+        let docs = store.addNode(parent: me, name: "Documents", allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory)
+        _ = store.addNode(parent: docs, name: "Notes", allocBytes: 2_000_000_000, logicalBytes: 2_000_000_000, kind: .documents, flags: [])
+        let apps = store.addNode(parent: root, name: "Applications", allocBytes: 0, logicalBytes: 0, kind: .apps, flags: .directory)
+        _ = store.addNode(parent: apps, name: "Xcode", allocBytes: 12_000_000_000, logicalBytes: 12_000_000_000, kind: .apps, flags: [])
+        _ = store.addNode(parent: apps, name: "Safari", allocBytes: 1_000_000_000, logicalBytes: 1_000_000_000, kind: .apps, flags: [])
+        store.recomputeAll()
+        let options = TreemapOptions.browsing(metric: .allocated, zoomed: false)
+        let before = TreemapLayout.build(store: store, rootID: root, width: 1200, height: 800, options: options)
+        let beforeStamps = labelStamps(before)
+        XCTAssertFalse(beforeStamps.isEmpty)
+        XCTAssertTrue(beforeStamps.contains { $0.label.contains("Users") || $0.label.contains("Applications") })
+        let intoUsers = TreemapLayout.build(
+            store: store, rootID: users, width: 1200, height: 800,
+            options: .browsing(metric: .allocated, zoomed: true)
+        )
+        let intoMe = TreemapLayout.build(
+            store: store, rootID: me, width: 1200, height: 800,
+            options: .browsing(metric: .allocated, zoomed: true)
+        )
+        XCTAssertFalse(labelStamps(intoUsers).isEmpty)
+        XCTAssertFalse(labelStamps(intoMe).isEmpty)
+        let after = TreemapLayout.build(store: store, rootID: root, width: 1200, height: 800, options: options)
+        XCTAssertEqual(labelStamps(after), beforeStamps)
+    }
+
+    private func labelStamps(_ layout: TreemapLayout) -> [LabelStamp] {
+        LabelStamp.collect(layout)
+    }
+}
+
+private struct LabelStamp: Equatable {
+    var label: String
+    var x: Int
+    var y: Int
+    var width: Int
+    var height: Int
+
+    static func collect(_ layout: TreemapLayout) -> [LabelStamp] {
+        layout.nodes
+            .filter { $0.depth > 0 && $0.width > 1 && $0.height > 1 && $0.showsLabel && !$0.label.isEmpty }
+            .map {
+                LabelStamp(
+                    label: $0.label,
+                    x: Int($0.x.rounded()), y: Int($0.y.rounded()),
+                    width: Int($0.width.rounded()), height: Int($0.height.rounded())
+                )
+            }
+            .sorted { lhs, rhs in
+                if lhs.label != rhs.label { return lhs.label < rhs.label }
+                if lhs.x != rhs.x { return lhs.x < rhs.x }
+                return lhs.y < rhs.y
+            }
     }
 }
 
 final class ExternalOpenRoutingTests: XCTestCase {
     func testExternalOpenReusesTheExistingWindow() {
-        XCTAssertEqual(ExternalOpenRouting.route(existingMainWindows: 1), .reuseExisting)
-        XCTAssertEqual(ExternalOpenRouting.route(existingMainWindows: 2), .reuseExisting)
-        XCTAssertEqual(ExternalOpenRouting.mainWindowCount(existingMainWindows: 1), 1)
-        XCTAssertEqual(ExternalOpenRouting.mainWindowCount(existingMainWindows: 2), 1)
+        let one = ExternalOpenRouting.decide(MainWindowRegistry(existingMainWindows: 1))
+        let two = ExternalOpenRouting.decide(MainWindowRegistry(existingMainWindows: 2))
+        XCTAssertEqual(one.route, .reuseExisting)
+        XCTAssertEqual(two.route, .reuseExisting)
+        XCTAssertEqual(one.mainWindowsAfter, 1)
+        XCTAssertEqual(two.mainWindowsAfter, 1)
+        // A WindowGroup open would add a scene: two windows become three.
+        XCTAssertNotEqual(two.mainWindowsAfter, 3)
     }
 
     func testExternalOpenCreatesExactlyOneWindowWhenNoneExist() {
-        XCTAssertEqual(ExternalOpenRouting.route(existingMainWindows: 0), .createOne)
-        XCTAssertEqual(ExternalOpenRouting.mainWindowCount(existingMainWindows: 0), 1)
-        XCTAssertEqual(ExternalOpenRouting.mainWindowCount(existingMainWindows: -1), 1)
+        let none = ExternalOpenRouting.decide(MainWindowRegistry(existingMainWindows: 0))
+        XCTAssertEqual(none.route, .createOne)
+        XCTAssertEqual(none.mainWindowsAfter, 1)
+        let negative = ExternalOpenRouting.decide(MainWindowRegistry(existingMainWindows: -1))
+        XCTAssertEqual(negative.route, .createOne)
+        XCTAssertEqual(negative.mainWindowsAfter, 1)
     }
 }
 

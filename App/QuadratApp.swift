@@ -59,6 +59,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             SnapshotRunner.renderLeafProbe(to: out)
             exit(0)
         }
+        if let directory = argument("--label-roundtrip", in: args) {
+            SnapshotRunner.renderLabelRoundTrip(into: directory)
+            exit(0)
+        }
         if let directory = argument("--aggregate-snapshot", in: args) {
             SnapshotRunner.renderAggregateZoom(into: directory)
             exit(0)

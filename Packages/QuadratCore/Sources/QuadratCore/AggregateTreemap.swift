@@ -13,6 +13,19 @@ public enum AggregateActions {
     public static func canRevealOrTrash(id: UInt32) -> Bool {
         !TileFold.isRemainder(id) && !TileFold.isFiles(id) && id != 0
     }
+
+    /// Bar and hover copy for an aggregate. The path is the parent folder, and the kind is a group.
+    public static func statusCopy(store: NodeStore, id: UInt32, count: Int, displayRoot: String) -> (title: String, kind: String, parentPath: String)? {
+        guard TileFold.isRemainder(id) || TileFold.isFiles(id) else { return nil }
+        let parent = TileFold.isFiles(id) ? TileFold.filesParent(id) : TileFold.remainderParent(id)
+        let shown = max(count, 1)
+        let noun = TileFold.isFiles(id) ? "files" : "smaller items"
+        return (
+            title: "\(shown) \(noun)",
+            kind: "Group of \(shown) items",
+            parentPath: store.path(of: parent, displayRoot: displayRoot)
+        )
+    }
 }
 
 public enum AggregateTreemap {

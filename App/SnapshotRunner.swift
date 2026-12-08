@@ -60,6 +60,109 @@ enum SnapshotRunner {
         }
     }
 
+    /// Zoom in two levels and back out. The label set must match the first picture,
+    /// including on the layer view that stays up across the zooms.
+    static func renderLabelRoundTrip(into directory: String) {
+        let folder = URL(fileURLWithPath: directory, isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let built = roundTripModel()
+        let model = built.model
+        let rootPicture = model.picture
+        model.zoom(into: built.users)
+        let mid = model.picture
+        model.zoom(into: built.me)
+        let deep = model.picture
+        model.zoomOut()
+        model.zoomOut()
+        let back = model.picture
+        let before = labelStampText(rootPicture)
+        let after = labelStampText(back)
+        let beforeCount = before.split(separator: "\n", omittingEmptySubsequences: true).count
+        let afterCount = after.split(separator: "\n", omittingEmptySubsequences: true).count
+        FileHandle.standardError.write(Data("labels before \(beforeCount) after \(afterCount)\n".utf8))
+        if before.isEmpty || before != after {
+            FileHandle.standardError.write(Data("zoom-out labels differ from the first layout\n".utf8))
+            exit(1)
+        }
+        let view = TreemapMapView(frame: NSRect(x: 0, y: 0, width: 1200, height: 760))
+        view.backingScale = 2
+        view.show(picture: rootPicture, scheme: .light)
+        let shownBefore = view.visibleLabelCount()
+        view.show(picture: mid, scheme: .light)
+        view.show(picture: deep, scheme: .light)
+        view.show(picture: back, scheme: .light)
+        let shownAfter = view.visibleLabelCount()
+        FileHandle.standardError.write(Data(
+            "layer labels before \(shownBefore) after \(shownAfter) rootTiles \(rootPicture.tiles.count) deepTiles \(deep.tiles.count)\n".utf8
+        ))
+        if shownBefore == 0 || shownAfter != shownBefore {
+            FileHandle.standardError.write(Data("zoom-out hid labels on the live map\n".utf8))
+            exit(1)
+        }
+        func shoot(_ stage: String) {
+            for scheme in [ColorScheme.light, ColorScheme.dark] {
+                let name = scheme == .light ? "light" : "dark"
+                let host = RootView(model: model)
+                    .frame(width: 1440, height: 900)
+                    .environment(\.colorScheme, scheme)
+                let url = folder.appendingPathComponent("roundtrip-\(stage)-\(name).png")
+                if !write(host, to: url) {
+                    FileHandle.standardError.write(Data("failed to render \(url.lastPathComponent)\n".utf8))
+                    exit(1)
+                }
+            }
+        }
+        shoot("initial")
+        model.zoom(into: built.users)
+        model.zoom(into: built.me)
+        shoot("zoomed")
+        model.zoomOut()
+        model.zoomOut()
+        shoot("back")
+    }
+
+    private static func roundTripModel() -> (model: AppModel, users: UInt32, me: UInt32) {
+        var store = NodeStore()
+        let root = store.addRoot(name: "Disk", kind: .system)
+        let users = store.addNode(parent: root, name: "Users", allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory)
+        let me = store.addNode(parent: users, name: "jxzheng", allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory)
+        let library = store.addNode(parent: me, name: "Library", allocBytes: 0, logicalBytes: 0, kind: .developer, flags: .directory)
+        _ = store.addNode(parent: library, name: "Mail", allocBytes: 8_000_000_000, logicalBytes: 8_000_000_000, kind: .documents, flags: [])
+        _ = store.addNode(parent: library, name: "Messages", allocBytes: 4_000_000_000, logicalBytes: 4_000_000_000, kind: .documents, flags: [])
+        let docs = store.addNode(parent: me, name: "Documents", allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory)
+        _ = store.addNode(parent: docs, name: "Notes", allocBytes: 2_000_000_000, logicalBytes: 2_000_000_000, kind: .documents, flags: [])
+        let apps = store.addNode(parent: root, name: "Applications", allocBytes: 0, logicalBytes: 0, kind: .apps, flags: .directory)
+        _ = store.addNode(parent: apps, name: "Xcode", allocBytes: 12_000_000_000, logicalBytes: 12_000_000_000, kind: .apps, flags: [])
+        _ = store.addNode(parent: apps, name: "Safari", allocBytes: 1_000_000_000, logicalBytes: 1_000_000_000, kind: .apps, flags: [])
+        let system = store.addNode(parent: root, name: "System", allocBytes: 0, logicalBytes: 0, kind: .system, flags: .directory)
+        _ = store.addNode(parent: system, name: "Library", allocBytes: 20_000_000_000, logicalBytes: 20_000_000_000, kind: .system, flags: [])
+        for index in 0..<24 {
+            let bytes = UInt64(24 - index) * 400_000_000
+            _ = store.addNode(
+                parent: root, name: String(format: "file-%02d", index),
+                allocBytes: bytes, logicalBytes: bytes, kind: .documents, flags: []
+            )
+        }
+        store.recomputeAll()
+        let model = AppModel()
+        model.store = store
+        model.phase = .map
+        model.viewport = CGSize(width: 1200, height: 760)
+        model.activeVolume = DemoDisk.volumes()[0]
+        model.displayRoot = "/"
+        model.drawsTrafficLights = true
+        model.rebuildPicture()
+        return (model, users, me)
+    }
+
+    private static func labelStampText(_ picture: MapPicture) -> String {
+        picture.tiles
+            .filter { $0.showsLabel && !$0.name.isEmpty && $0.width > 1 && $0.height > 1 }
+            .map { "\($0.name)|\($0.sizeText)|\(Int($0.x.rounded()))|\(Int($0.y.rounded()))|\(Int($0.width.rounded()))|\(Int($0.height.rounded()))" }
+            .sorted()
+            .joined(separator: "\n")
+    }
+
     /// Times opening the aggregate and the nested aggregate. Informational.
     static func aggregateZoomMilliseconds() -> [Double] {
         let model = AppModel()

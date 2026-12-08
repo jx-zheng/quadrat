@@ -302,17 +302,15 @@ struct WorkspaceView: View {
                 VStack(spacing: 0) {
                     breadcrumb
                     Rectangle().fill(QuadratTheme.separator(scheme)).frame(height: 1)
-                    ZStack(alignment: .bottom) {
+                    ZStack {
                         treemap
-                        if model.selection != nil && model.phase == .map {
-                            selectionBar
-                                .padding(.horizontal, 16)
-                                .padding(.bottom, 12)
-                        }
                         if model.showTrash {
                             Color.black.opacity(0.25)
                             TrashCard(model: model)
                         }
+                    }
+                    if model.phase == .map {
+                        statusBar
                     }
                     if model.phase == .map {
                         legend
@@ -586,41 +584,68 @@ struct WorkspaceView: View {
         .frame(height: 28)
     }
 
-    private var selectionBar: some View {
-        HStack(spacing: 10) {
-            if let id = model.selection {
-                Image(systemName: model.store.isDirectory(id) ? "folder.fill" : "doc.fill")
-                    .foregroundStyle(QuadratTheme.kind(model.store.kind(id), scheme))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("\(model.displayName(of: id))  \(ByteFormat.bytes(model.nodeBytes(id))) · \(model.percentOfDisk(model.nodeBytes(id))) of disk · \(itemPhrase(id))")
-                        .font(.system(size: 12, weight: .semibold))
-                        .lineLimit(1)
-                    Text(model.path(of: id))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer()
-                Button { model.revealSelection() } label: { Label("Reveal in Finder", systemImage: "arrow.up.forward.app") }
-                    .buttonStyle(.bordered)
-                    .disabled(TileFold.isRemainder(id) || TileFold.isFiles(id))
-                Button { model.askTrash() } label: { Label("Move to Trash…", systemImage: "trash") }
-                    .buttonStyle(.bordered)
-                    .tint(.red)
-                    .disabled(!model.canTrash(id))
+    /// Finder-style path bar. It sits under the map, so the treemap's layout rect never includes it.
+    private var statusBar: some View {
+        let target = model.hover ?? model.selection
+        return HStack(spacing: 10) {
+            if let id = target {
+                let line = model.statusLine(for: id)
+                let kind = model.picture.tiles.first(where: { $0.id == id })?.kind ?? model.store.kind(id)
+                Image(systemName: statusSymbol(id))
+                    .foregroundStyle(QuadratTheme.kind(kind, scheme))
+                    .frame(width: 16)
+                Text("\(line.title) · \(ByteFormat.bytes(line.bytes)) · \(model.percentOfDisk(line.bytes)) of disk")
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+                Text(line.kind)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Text(line.path)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            } else {
+                Text("Hover a tile for details")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
             }
+            Spacer(minLength: 8)
+            Button {
+                if let id = target { model.reveal(id) }
+            } label: {
+                Label("Reveal", systemImage: "arrow.up.forward.app")
+            }
+            .buttonStyle(.borderless)
+            .font(.system(size: 12))
+            .disabled(target == nil || !model.canReveal(target!))
+            .help("Reveal in Finder")
+            Button {
+                if let id = target {
+                    model.selection = id
+                    model.askTrash()
+                }
+            } label: {
+                Label("Trash", systemImage: "trash")
+            }
+            .buttonStyle(.borderless)
+            .font(.system(size: 12))
+            .disabled(target == nil || !model.canTrash(target!))
+            .help("Move to Trash")
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.primary.opacity(0.08)))
+        .frame(height: 32)
+        .background(.bar)
+        .overlay(alignment: .top) {
+            Rectangle().fill(QuadratTheme.separator(scheme)).frame(height: 1)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Status")
     }
 
-    private func itemPhrase(_ id: UInt32) -> String {
-        if model.store.isDirectory(id) || model.store.flags(id).contains(.foldedAggregate) {
-            return "\(ByteFormat.grouped(UInt64(model.store.itemCount[Int(id)]))) items"
-        }
-        return "file"
+    private func statusSymbol(_ id: UInt32) -> String {
+        if TileFold.isRemainder(id) || TileFold.isFiles(id) { return "square.grid.2x2" }
+        return model.store.isDirectory(id) ? "folder.fill" : "doc.fill"
     }
 }
 
@@ -789,7 +814,7 @@ struct TooltipCard: View {
                 Text(model.displayName(of: id))
                     .font(.system(size: 13, weight: .semibold))
             }
-            Text(TileFold.isRemainder(id) ? "Items too small to draw on their own" : model.path(of: id))
+            Text(model.statusLine(for: id).path)
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
@@ -815,8 +840,8 @@ struct TooltipCard: View {
     }
 
     private func detail(_ flags: NodeFlags) -> String {
-        if TileFold.isRemainder(id) {
-            return "\(model.displayName(of: id)) · folded together"
+        if TileFold.isRemainder(id) || TileFold.isFiles(id) {
+            return model.statusLine(for: id).kind
         }
         if model.store.isDirectory(id) {
             let items = ByteFormat.grouped(UInt64(model.store.itemCount[Int(id)]))

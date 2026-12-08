@@ -18,6 +18,7 @@ struct TileDraw: Equatable, Identifiable {
     var isRemainder: Bool
     var isDepthCapped: Bool
     var bytes: UInt64
+    var foldedCount: Int = 0
 }
 
 struct MapPicture: Equatable {
@@ -96,7 +97,8 @@ struct MapPicture: Equatable {
                 hasChildren: node.childCount > 0,
                 isRemainder: remainder,
                 isDepthCapped: node.isDepthCapped || flags.contains(.collapsed),
-                bytes: bytes
+                bytes: bytes,
+                foldedCount: node.foldedCount
             ))
         }
         return MapPicture(tiles: tiles, layout: layout, width: width, height: height, hatch: hatch, unscannedBytes: unread)
