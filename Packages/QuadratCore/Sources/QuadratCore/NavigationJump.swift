@@ -20,11 +20,14 @@ public enum CrumbJump {
     /// `ids[0]` is the root and is not stored in the zoom stack.
     public static func segments(names: [String], ids: [UInt32], trailing: [String] = []) -> [CrumbSegment] {
         guard !names.isEmpty, names.count == ids.count else { return [] }
+        var tail = trailing.filter { !$0.isEmpty }
+        if let last = names.last {
+            while tail.first == last { tail.removeFirst() }
+        }
         var built: [CrumbSegment] = names.indices.map { index in
             let stack: [UInt32] = index == 0 ? [] : Array(ids[1...index])
             return CrumbSegment(name: names[index], zoomStack: stack, clickable: index < names.count - 1)
         }
-        let tail = trailing.filter { !$0.isEmpty }
         for name in tail {
             built.append(CrumbSegment(name: name, zoomStack: [], clickable: false))
         }

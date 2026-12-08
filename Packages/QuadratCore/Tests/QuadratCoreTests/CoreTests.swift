@@ -1794,6 +1794,13 @@ final class NavigationJumpTests: XCTestCase {
         XCTAssertEqual(segments.map(\.name), ["Macintosh HD", "Users", "jxzheng"])
         XCTAssertFalse(segments.contains(where: \.clickable))
         XCTAssertNil(CrumbJump.jump(segments: segments, index: 1))
+        let zoomed = CrumbJump.segments(
+            names: ["Macintosh HD", "Users"], ids: [1, 2], trailing: ["Users", "jxzheng"]
+        )
+        XCTAssertEqual(zoomed.map(\.name), ["Macintosh HD", "Users", "jxzheng"])
+        XCTAssertTrue(zoomed[0].clickable)
+        XCTAssertFalse(zoomed[1].clickable)
+        XCTAssertEqual(CrumbJump.jump(segments: zoomed, index: 0), [])
     }
 
     func testSidebarSameDiskResetsAndADifferentDiskSwitches() {
