@@ -1764,6 +1764,45 @@ private struct LabelStamp: Equatable {
     }
 }
 
+final class NavigationJumpTests: XCTestCase {
+    private let names = ["Macintosh HD", "Users", "jxzheng", "Library", "Developer"]
+    private let ids: [UInt32] = [1, 2, 3, 4, 5]
+
+    func testOneLevelJump() {
+        let segments = CrumbJump.segments(names: Array(names.prefix(2)), ids: Array(ids.prefix(2)))
+        XCTAssertEqual(CrumbJump.jump(segments: segments, index: 0), [])
+        XCTAssertNil(CrumbJump.jump(segments: segments, index: 1))
+    }
+
+    func testMultiLevelJump() {
+        let segments = CrumbJump.segments(names: names, ids: ids)
+        XCTAssertEqual(CrumbJump.jump(segments: segments, index: 3), [2, 3, 4])
+        XCTAssertEqual(segments.map(\.name), names)
+        XCTAssertEqual(segments.filter(\.clickable).count, 4)
+    }
+
+    func testRootJumpAndCurrentSegmentIsANoOp() {
+        let segments = CrumbJump.segments(names: names, ids: ids)
+        XCTAssertEqual(CrumbJump.jump(segments: segments, index: 0), [])
+        XCTAssertNil(CrumbJump.jump(segments: segments, index: names.count - 1))
+        XCTAssertFalse(segments.last?.clickable ?? true)
+        XCTAssertNil(CrumbJump.jump(segments: segments, index: 9))
+    }
+
+    func testTrailingCollapsedNamesAreNotButtons() {
+        let segments = CrumbJump.segments(names: ["Macintosh HD"], ids: [1], trailing: ["Users", "jxzheng"])
+        XCTAssertEqual(segments.map(\.name), ["Macintosh HD", "Users", "jxzheng"])
+        XCTAssertFalse(segments.contains(where: \.clickable))
+        XCTAssertNil(CrumbJump.jump(segments: segments, index: 1))
+    }
+
+    func testSidebarSameDiskResetsAndADifferentDiskSwitches() {
+        XCTAssertEqual(DiskRow.action(currentID: "/", clickedID: "/"), .resetToTop)
+        XCTAssertEqual(DiskRow.action(currentID: "/", clickedID: "/Volumes/Extra"), .switchDisk)
+        XCTAssertEqual(DiskRow.action(currentID: nil, clickedID: "/"), .switchDisk)
+    }
+}
+
 final class ExternalOpenRoutingTests: XCTestCase {
     func testExternalOpenReusesTheExistingWindow() {
         let one = ExternalOpenRouting.decide(MainWindowRegistry(existingMainWindows: 1))

@@ -121,6 +121,78 @@ enum SnapshotRunner {
         shoot("back")
     }
 
+    /// Hover, a multi-level breadcrumb jump, and a sidebar reset, in light and dark.
+    static func renderNavigation(into directory: String) {
+        let folder = URL(fileURLWithPath: directory, isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let built = navigationModel()
+        let model = built.model
+        model.zoom(into: built.users)
+        model.zoom(into: built.me)
+        model.zoom(into: built.library)
+        model.zoom(into: built.developer)
+        let names = model.crumbSegments().map(\.name).joined(separator: " / ")
+        FileHandle.standardError.write(Data("breadcrumb \(names)\n".utf8))
+        model.crumbHoverPreview = 1
+        navShoot(model, folder, "hover")
+        model.crumbHoverPreview = nil
+        model.jumpToCrumb(1)
+        if model.zoomStack != [built.users] {
+            FileHandle.standardError.write(Data("multi-level jump landed on \(model.zoomStack) not Users\n".utf8))
+            exit(1)
+        }
+        navShoot(model, folder, "jump")
+        model.zoom(into: built.me)
+        model.zoom(into: built.library)
+        model.zoom(into: built.developer)
+        guard let disk = model.activeVolume else {
+            FileHandle.standardError.write(Data("navigation snapshot has no disk\n".utf8))
+            exit(1)
+        }
+        model.activateDisk(disk)
+        if !model.zoomStack.isEmpty {
+            FileHandle.standardError.write(Data("sidebar reset left \(model.zoomStack)\n".utf8))
+            exit(1)
+        }
+        navShoot(model, folder, "sidebar")
+    }
+
+    private static func navShoot(_ model: AppModel, _ folder: URL, _ stage: String) {
+        for scheme in [ColorScheme.light, ColorScheme.dark] {
+            let name = scheme == .light ? "light" : "dark"
+            let host = RootView(model: model)
+                .frame(width: 1440, height: 900)
+                .environment(\.colorScheme, scheme)
+            let url = folder.appendingPathComponent("nav-\(stage)-\(name).png")
+            if !write(host, to: url) {
+                FileHandle.standardError.write(Data("failed to render \(url.lastPathComponent)\n".utf8))
+                exit(1)
+            }
+        }
+    }
+
+    private static func navigationModel() -> (model: AppModel, users: UInt32, me: UInt32, library: UInt32, developer: UInt32) {
+        var store = NodeStore()
+        let root = store.addRoot(name: "Macintosh HD", kind: .system)
+        let users = store.addNode(parent: root, name: "Users", allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory)
+        let me = store.addNode(parent: users, name: "jxzheng", allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory)
+        let library = store.addNode(parent: me, name: "Library", allocBytes: 0, logicalBytes: 0, kind: .developer, flags: .directory)
+        let developer = store.addNode(parent: library, name: "Developer", allocBytes: 0, logicalBytes: 0, kind: .developer, flags: .directory)
+        _ = store.addNode(parent: developer, name: "Xcode", allocBytes: 12_000_000_000, logicalBytes: 12_000_000_000, kind: .apps, flags: [])
+        _ = store.addNode(parent: library, name: "Mail", allocBytes: 4_000_000_000, logicalBytes: 4_000_000_000, kind: .documents, flags: [])
+        _ = store.addNode(parent: me, name: "Documents", allocBytes: 2_000_000_000, logicalBytes: 2_000_000_000, kind: .documents, flags: [])
+        store.recomputeAll()
+        let model = AppModel()
+        model.store = store
+        model.phase = .map
+        model.viewport = CGSize(width: 1200, height: 760)
+        model.activeVolume = DemoDisk.volumes()[0]
+        model.displayRoot = "/"
+        model.drawsTrafficLights = true
+        model.rebuildPicture()
+        return (model, users, me, library, developer)
+    }
+
     private static func roundTripModel() -> (model: AppModel, users: UInt32, me: UInt32) {
         var store = NodeStore()
         let root = store.addRoot(name: "Disk", kind: .system)

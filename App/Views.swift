@@ -285,6 +285,57 @@ struct FullDiskAccessCard: View {
     }
 }
 
+/// One ancestor in the title path. The current segment is plain text, not this button.
+struct CrumbButton: View {
+    var name: String
+    var showsHover: Bool
+    var action: () -> Void
+    @State private var hovering = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Button(action: action) {
+            Text(name)
+                .font(.system(size: 12, weight: .semibold))
+                .lineLimit(1)
+        }
+        .buttonStyle(CrumbButtonStyle(hovering: hovering || showsHover, scheme: scheme))
+        .onHover { inside in
+            guard inside != hovering else { return }
+            if inside {
+                NSCursor.pointingHand.push()
+            } else {
+                NSCursor.pop()
+            }
+            hovering = inside
+        }
+        .onDisappear {
+            if hovering {
+                NSCursor.pop()
+                hovering = false
+            }
+        }
+        .accessibilityLabel("Zoom to \(name)")
+    }
+}
+
+private struct CrumbButtonStyle: ButtonStyle {
+    var hovering: Bool
+    var scheme: ColorScheme
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed
+        let fill: Color = pressed
+            ? Color.primary.opacity(scheme == .dark ? 0.22 : 0.14)
+            : (hovering ? Color.primary.opacity(scheme == .dark ? 0.12 : 0.07) : .clear)
+        configuration.label
+            .underline(hovering && !pressed, color: Color.primary.opacity(scheme == .dark ? 0.7 : 0.55))
+            .padding(.horizontal, 3)
+            .padding(.vertical, 1)
+            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(fill))
+    }
+}
+
 struct WorkspaceView: View {
     @ObservedObject var model: AppModel
     @Environment(\.colorScheme) private var scheme
@@ -456,14 +507,31 @@ struct WorkspaceView: View {
     }
 
     private var breadcrumb: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 0) {
             Image(systemName: "square.grid.2x2")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
-            Text(model.mapBreadcrumb)
-                .font(.system(size: 12, weight: .semibold))
-                .lineLimit(1)
-                .truncationMode(.middle)
+                .padding(.trailing, 6)
+            let segments = model.crumbSegments()
+            ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
+                if index > 0 {
+                    Text(" / ")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                if segment.clickable {
+                    CrumbButton(
+                        name: segment.name,
+                        showsHover: model.crumbHoverPreview == index
+                    ) {
+                        model.jumpToCrumb(index)
+                    }
+                } else {
+                    Text(segment.name)
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                }
+            }
             Spacer()
             Text("Click to zoom")
                 .foregroundStyle(.secondary)
@@ -878,8 +946,7 @@ struct SidebarView: View {
                     trailing: diskTrailing(volume),
                     selected: volume.id == (model.activeVolume?.id ?? model.selectedVolumeID)
                 ) {
-                    model.choose(volume)
-                    if model.phase == .picker { model.requestScan() }
+                    model.activateDisk(volume)
                 }
                 .disabled(volume.isNetwork)
             }

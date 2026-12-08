@@ -59,6 +59,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             SnapshotRunner.renderLeafProbe(to: out)
             exit(0)
         }
+        if let directory = argument("--nav-snapshot", in: args) {
+            SnapshotRunner.renderNavigation(into: directory)
+            exit(0)
+        }
         if let directory = argument("--label-roundtrip", in: args) {
             SnapshotRunner.renderLabelRoundTrip(into: directory)
             exit(0)

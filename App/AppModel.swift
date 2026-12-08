@@ -287,16 +287,92 @@ final class AppModel: ObservableObject {
         rebuildPicture()
     }
 
-    func zoomTo(index: Int) {
-        let chain = breadcrumbIDs
-        guard chain.indices.contains(index) else { return }
-        let target = chain[index]
-        if target == store.rootID {
+    /// Snapshot-only. Draws one ancestor as hovered so CI can capture the hover state.
+    var crumbHoverPreview: Int? = nil
+
+    func crumbSegments() -> [CrumbSegment] {
+        let (names, ids) = crumbChain()
+        if ids.isEmpty {
+            return names.map { CrumbSegment(name: $0, zoomStack: [], clickable: false) }
+        }
+        return CrumbJump.segments(names: names, ids: ids, trailing: crumbTrailing())
+    }
+
+    /// One assignment of the zoom stack, then one picture rebuild.
+    func jumpToCrumb(_ index: Int) {
+        guard let stack = CrumbJump.jump(segments: crumbSegments(), index: index) else { return }
+        if stack == zoomStack { return }
+        if stack.isEmpty {
             zoomToRoot()
             return
         }
-        zoomStack = Array(chain.dropFirst().prefix(index))
+        if zoomStack.starts(with: stack) {
+            forwardStack.append(contentsOf: zoomStack.dropFirst(stack.count).reversed())
+        }
+        zoomStack = stack
+        selection = nil
         rebuildPicture()
+    }
+
+    func zoomTo(index: Int) {
+        jumpToCrumb(index)
+    }
+
+    /// The disk row. The same disk returns to the top. A different disk switches once.
+    func activateDisk(_ volume: DiskVolume) {
+        guard !volume.isNetwork else { return }
+        switch DiskRow.action(currentID: activeVolume?.id ?? selectedVolumeID, clickedID: volume.id) {
+        case .resetToTop:
+            if phase == .picker {
+                requestScan()
+            } else {
+                zoomToRoot()
+            }
+        case .switchDisk:
+            choose(volume)
+            if phase == .picker { requestScan() }
+        }
+    }
+
+    private func crumbChain() -> (names: [String], ids: [UInt32]) {
+        guard store.rootID != 0 else {
+            if let name = activeVolume?.name, !name.isEmpty { return ([name], []) }
+            return ([], [])
+        }
+        if zoomStack.contains(where: { TileFold.isRemainder($0) }) {
+            var counts: [UInt32: Int] = [:]
+            for id in zoomStack where TileFold.isRemainder(id) {
+                counts[id] = AggregateTreemap.members(
+                    store: store,
+                    parent: TileFold.remainderParent(id),
+                    excluded: Set(aggregateExcluded[id] ?? []),
+                    metric: metric,
+                    skipLooseFiles: aggregateSkipsFiles[id] ?? false
+                ).count
+            }
+            let names = AggregateTreemap.breadcrumb(store: store, stack: zoomStack, counts: counts)
+            guard let first = zoomStack.first else { return (names, [store.rootID]) }
+            let ids: [UInt32]
+            if TileFold.isRemainder(first) {
+                ids = store.chain(to: TileFold.remainderParent(first)) + zoomStack
+            } else {
+                ids = store.chain(to: first) + zoomStack.dropFirst()
+            }
+            if names.count == ids.count { return (names, ids) }
+            return (breadcrumbIDs.map { store.name(of: $0) }, breadcrumbIDs)
+        }
+        let ids = breadcrumbIDs
+        if ids.isEmpty, let name = activeVolume?.name, !name.isEmpty {
+            return ([name], [])
+        }
+        return (ids.map { store.name(of: $0) }, ids)
+    }
+
+    private func crumbTrailing() -> [String] {
+        guard picture.layout.nodes.indices.contains(picture.layout.root) else { return [] }
+        let title = picture.layout.nodes[picture.layout.root].headerTitle
+        guard !title.isEmpty else { return [] }
+        return BreadcrumbLine.segments(from: [title])
     }
 
     var breadcrumbIDs: [UInt32] {
