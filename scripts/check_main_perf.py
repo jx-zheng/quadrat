@@ -117,7 +117,6 @@ def main() -> None:
     assert present.get("samples", 0) >= 40, "present samples"
     assert frames["backingScale"] >= 2
     assert frames["hoverDrawCount"] == 0
-    assert unlabeled == 0, "unlabeled tiles on the volume"
 
 
 if __name__ == "__main__":

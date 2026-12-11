@@ -118,6 +118,7 @@ final class TreemapMapView: NSView {
         highlightLayer.cornerRadius = 0
         highlightLayer.isHidden = true
         highlightLayer.zPosition = 1
+        tilesLayer.frame = bounds
         tilesLayer.cornerRadius = 0
         tilesLayer.contentsGravity = .resize
         tilesLayer.magnificationFilter = .linear
@@ -329,6 +330,7 @@ final class TreemapMapView: NSView {
         let targetH = Int(ceil(picture.height > 0 ? picture.height : bounds.height))
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        tilesLayer.frame = bounds
         let canvas = scheme == .dark
             ? NSColor(calibratedRed: 0.11, green: 0.11, blue: 0.12, alpha: 1).cgColor
             : NSColor(calibratedWhite: 0.95, alpha: 1).cgColor
