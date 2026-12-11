@@ -248,6 +248,7 @@ public struct TreemapLayout: Equatable, Sendable {
     private mutating func openLargeLeaves(store: NodeStore) {
         guard nodes.indices.contains(root) else { return }
         let rootArea = max(1, nodes[root].width * nodes[root].height)
+        var tried: Set<Int> = []
         for _ in 0..<4 {
             var opened = false
             var openedBudget = 4
@@ -258,6 +259,7 @@ public struct TreemapLayout: Equatable, Sendable {
                 nodes[$0].width * nodes[$0].height > nodes[$1].width * nodes[$1].height
             }
             for index in order {
+                if tried.contains(index) { continue }
                 let chainTile = nodes[index].label.contains(" / ")
                 let free = Self.smallEnoughToOpen(store: store, id: nodes[index].id)
                 if openedBudget == 0 && !chainTile && !(free && freeOpens < 8) {
@@ -312,32 +314,60 @@ public struct TreemapLayout: Equatable, Sendable {
                     direct += 1
                     cursor = store.nextSibling[Int(cursor)]
                 }
-                if direct > directCap { continue }
+                if direct > directCap {
+                    tried.insert(index)
+                    continue
+                }
+                guard gateHeader > 0, options.maxTiles - visibleCount() >= 2 else {
+                    tried.insert(index)
+                    continue
+                }
+                let savedLabel = nodes[index].label
+                let savedHeader = nodes[index].header
+                let savedChildStart = nodes[index].childStart
+                let savedChildCount = nodes[index].childCount
+                var savedSoleChild: (index: Int, width: Double, height: Double, showsLabel: Bool)?
                 if soleFold {
                     let child = visible[0]
+                    savedSoleChild = (
+                        index: child,
+                        width: nodes[child].width,
+                        height: nodes[child].height,
+                        showsLabel: nodes[child].showsLabel
+                    )
                     nodes[child].width = 0
                     nodes[child].height = 0
                     nodes[child].showsLabel = false
                     nodes[index].childCount = 0
                 }
-            guard gateHeader > 0 else { continue }
-            let header = options.maxHeaderDepth == 0 ? 0.0 : gateHeader
-            nodes[index].label = label
-            nodes[index].header = header
-            if installChildren(
-                store: store, index: index, parent: node.id,
-                x: node.x, y: node.y, width: node.width, height: node.height,
-                depth: node.depth, header: header
-            ) {
-                opened = true
-                // A runtime or a cache of a few named children still opens after the
-                // budget is spent. A wide folder stays capped so zoom does not walk it.
-                if !chainTile && !Self.smallEnoughToOpen(store: store, id: node.id) {
-                    openedBudget -= 1
-                } else if openedBudget == 0 {
-                    freeOpens += 1
+                let header = options.maxHeaderDepth == 0 ? 0.0 : gateHeader
+                nodes[index].label = label
+                nodes[index].header = header
+                if installChildren(
+                    store: store, index: index, parent: node.id,
+                    x: node.x, y: node.y, width: node.width, height: node.height,
+                    depth: node.depth, header: header
+                ) {
+                    opened = true
+                    // A runtime or a cache of a few named children still opens after the
+                    // budget is spent. A wide folder stays capped so zoom does not walk it.
+                    if !chainTile && !Self.smallEnoughToOpen(store: store, id: node.id) {
+                        openedBudget -= 1
+                    } else if openedBudget == 0 {
+                        freeOpens += 1
+                    }
+                } else {
+                    nodes[index].label = savedLabel
+                    nodes[index].header = savedHeader
+                    nodes[index].childStart = savedChildStart
+                    nodes[index].childCount = savedChildCount
+                    if let saved = savedSoleChild {
+                        nodes[saved.index].width = saved.width
+                        nodes[saved.index].height = saved.height
+                        nodes[saved.index].showsLabel = saved.showsLabel
+                    }
+                    tried.insert(index)
                 }
-            }
             }
             if !opened { break }
         }

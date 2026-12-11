@@ -1938,3 +1938,58 @@ final class KindTests: XCTestCase {
         XCTAssertEqual(KindClassifier.classify(name: "notes.txt", parent: .documents, isDirectory: false), .documents)
     }
 }
+
+final class SoleFoldPreservationTests: XCTestCase {
+    func testOpenLargeLeavesPreservesSoleFoldWhenMaxTilesReached() {
+        var store = NodeStore()
+        let root = store.addRoot(name: "Macintosh HD", kind: .system)
+        let caches = store.addNode(parent: root, name: "Caches", allocBytes: 0, logicalBytes: 0, kind: .system, flags: .directory)
+        let dyld = store.addNode(parent: caches, name: "dyld", allocBytes: 0, logicalBytes: 0, kind: .system, flags: .directory)
+        let slab = store.addNode(parent: dyld, name: "24H241", allocBytes: 0, logicalBytes: 0, kind: .system, flags: .directory)
+        for index in 0..<21 {
+            _ = store.addNode(
+                parent: slab,
+                name: String(format: "shared-%02d.map", index),
+                allocBytes: 1_500_000_000,
+                logicalBytes: 1_500_000_000,
+                kind: .system,
+                flags: []
+            )
+        }
+        for index in 0..<9 {
+            _ = store.addNode(
+                parent: root,
+                name: String(format: "archive-%02d.dmg", index),
+                allocBytes: 4_000_000_000,
+                logicalBytes: 4_000_000_000,
+                kind: .documents,
+                flags: []
+            )
+        }
+        store.recomputeAll()
+
+        for maxCap in 10...14 {
+            var options = TreemapOptions.browsing(metric: .allocated, zoomed: false)
+            options.maxTiles = maxCap
+            let layout = TreemapLayout.build(
+                store: store, rootID: root, width: 1200, height: 760, options: options
+            )
+            let anyFoldForSlab = layout.nodes.contains { node in
+                (TileFold.isFiles(node.id) && TileFold.filesParent(node.id) == slab)
+                    || (TileFold.isRemainder(node.id) && TileFold.remainderParent(node.id) == slab)
+            }
+            if anyFoldForSlab, let slabNode = layout.nodes.first(where: { $0.id == slab }) {
+                let visibleChildren = layout.children(of: slabNodeIndex(layout, id: slab)).filter {
+                    layout.nodes[$0].width > 1 && layout.nodes[$0].height > 1
+                }
+                XCTAssertGreaterThan(slabNode.childCount, 0, "soleFold dropped at maxTiles=\(maxCap)")
+                XCTAssertFalse(visibleChildren.isEmpty, "slab left with zero visible children at maxTiles=\(maxCap)")
+            }
+        }
+    }
+
+    private func slabNodeIndex(_ layout: TreemapLayout, id: UInt32) -> Int {
+        layout.nodes.firstIndex(where: { $0.id == id }) ?? 0
+    }
+}
+
