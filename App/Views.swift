@@ -811,14 +811,46 @@ struct TreemapCanvas: View, Equatable {
                 let rect = CGRect(x: tile.x, y: tile.y, width: max(0, tile.width), height: max(0, tile.height))
                 guard rect.width >= 1, rect.height >= 1 else { continue }
                 let radius = min(5, max(2, min(rect.width, rect.height) / 4))
-                let fill = QuadratTheme.varied(tile.kind, scheme, variant: tile.id)
+                let rgb = QuadratTheme.components(tile.kind, scheme, variant: tile.id)
+                let path = Path(roundedRect: rect, cornerRadius: radius)
                 if tile.hasChildren, tile.header > 0 {
+                    let depthBucket = min(max(tile.depth, 0), 5)
+                    let scale = CGFloat(max(0.54, 0.68 - Double(depthBucket) * 0.025))
+                    let base = (rgb.0 * scale, rgb.1 * scale, rgb.2 * scale)
+                    context.fill(
+                        path,
+                        with: .linearGradient(
+                            cushionGradient(base: base, group: true, scheme: scheme),
+                            startPoint: rect.origin,
+                            endPoint: CGPoint(x: rect.maxX, y: rect.maxY)
+                        )
+                    )
+                    if rect.width >= 4, rect.height >= 4 {
+                        context.stroke(
+                            path,
+                            with: .color(scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.22)),
+                            lineWidth: 0.5
+                        )
+                    }
                     let bar = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: min(tile.header, rect.height))
                     let barPath = Path(roundedRect: bar, cornerRadius: min(4, bar.height / 2))
-                    context.fill(barPath, with: .color(fill.opacity(scheme == .dark ? 0.55 : 0.72)))
+                    context.fill(barPath, with: .color(Color.black.opacity(scheme == .dark ? 0.28 : 0.16)))
                 } else if !tile.hasChildren {
-                    let path = Path(roundedRect: rect, cornerRadius: radius)
-                    context.fill(path, with: .color(fill))
+                    context.fill(
+                        path,
+                        with: .linearGradient(
+                            cushionGradient(base: rgb, group: false, scheme: scheme),
+                            startPoint: rect.origin,
+                            endPoint: CGPoint(x: rect.maxX, y: rect.maxY)
+                        )
+                    )
+                    if rect.width >= 4, rect.height >= 4 {
+                        context.stroke(
+                            path,
+                            with: .color(Color.black.opacity(scheme == .dark ? 0.30 : 0.16)),
+                            lineWidth: 0.5
+                        )
+                    }
                     if tile.hatched {
                         var clip = context
                         clip.clip(to: path)
@@ -855,6 +887,21 @@ struct TreemapCanvas: View, Equatable {
         }
     }
 
+    private func cushionGradient(base: (CGFloat, CGFloat, CGFloat), group: Bool, scheme: ColorScheme) -> Gradient {
+        let stops: [(CGFloat, CGFloat)] = group
+            ? [(0.10, 0.0), (0.02, 0.16), (-0.03, 0.82), (-0.16, 1.0)]
+            : [
+                (scheme == .dark ? 0.14 : 0.16, 0.0),
+                (0.03, 0.16),
+                (-0.04, 0.82),
+                (scheme == .dark ? -0.22 : -0.18, 1.0)
+            ]
+        return Gradient(stops: stops.map { delta, location in
+            let c = QuadratTheme.adjusted(base, delta: delta)
+            return Gradient.Stop(color: Color(red: Double(c.0), green: Double(c.1), blue: Double(c.2)), location: location)
+        })
+    }
+
     private func drawDepthHint(_ context: GraphicsContext, rect: CGRect, path: Path, scheme: ColorScheme) {
         guard rect.width >= 56, rect.height >= 40 else { return }
         var clip = context
@@ -863,7 +910,12 @@ struct TreemapCanvas: View, Equatable {
         let insetY = min(12, rect.height * 0.14)
         let inner = rect.insetBy(dx: insetX, dy: insetY)
         guard inner.width > 12, inner.height > 10 else { return }
-        _ = (clip, inner, scheme)
+        let innerPath = Path(roundedRect: inner, cornerRadius: max(2, min(4, min(inner.width, inner.height) / 5)))
+        clip.stroke(
+            innerPath,
+            with: .color(Color.white.opacity(scheme == .dark ? 0.10 : 0.14)),
+            lineWidth: 0.75
+        )
     }
 
     private func drawHatch(_ context: GraphicsContext, rect: CGRect, color: Color) {

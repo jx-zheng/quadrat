@@ -22,10 +22,11 @@ enum QuadratTheme {
         Color(hex: kindHex(kind, scheme))
     }
 
-    /// Same-kind siblings shift a few percent so they don't read as one flat slab.
+    /// Same-kind siblings shift slightly so they don't read as one flat slab,
+    /// while staying subtle enough not to fight cushion lighting.
     static func components(_ kind: ContentKind, _ scheme: ColorScheme, variant: UInt32) -> (CGFloat, CGFloat, CGFloat) {
         let hex = kindHex(kind, scheme)
-        let step = Double(Int(variant % 5) - 2) * 0.045
+        let step = Double(Int(variant % 5) - 2) * 0.012
         func channel(_ shift: Int) -> CGFloat {
             let value = Double((hex >> shift) & 0xFF) / 255 + step
             return CGFloat(min(1, max(0, value)))
@@ -34,13 +35,21 @@ enum QuadratTheme {
     }
 
     static func varied(_ kind: ContentKind, _ scheme: ColorScheme, variant: UInt32) -> Color {
-        let hex = kindHex(kind, scheme)
-        let step = Double(Int(variant % 5) - 2) * 0.045
-        func channel(_ shift: Int) -> Double {
-            let value = Double((hex >> shift) & 0xFF) / 255 + step
-            return min(1, max(0, value))
+        let rgb = components(kind, scheme, variant: variant)
+        return Color(red: Double(rgb.0), green: Double(rgb.1), blue: Double(rgb.2))
+    }
+
+    /// Blends an RGB triple toward white (`delta > 0`) or black (`delta < 0`) for cushion shading.
+    static func adjusted(_ rgb: (CGFloat, CGFloat, CGFloat), delta: CGFloat) -> (CGFloat, CGFloat, CGFloat) {
+        if delta >= 0 {
+            return (
+                rgb.0 + (1 - rgb.0) * delta,
+                rgb.1 + (1 - rgb.1) * delta,
+                rgb.2 + (1 - rgb.2) * delta
+            )
         }
-        return Color(red: channel(16), green: channel(8), blue: channel(0))
+        let factor = 1 + delta
+        return (rgb.0 * factor, rgb.1 * factor, rgb.2 * factor)
     }
 
     private static func kindHex(_ kind: ContentKind, _ scheme: ColorScheme) -> UInt32 {

@@ -30,7 +30,7 @@ final class TreemapMapView: NSView {
     private let cardPath = CATextLayer()
     private let cardSize = CATextLayer()
     private let cardMeta = CATextLayer()
-    private var tileLayers: [CALayer] = []
+    private var tileLayers: [CAGradientLayer] = []
     private var labelLayers: [CATextLayer] = []
     private var headerLayers: [CALayer] = []
     private var tileLayout = TreemapLayout()
@@ -322,7 +322,7 @@ final class TreemapMapView: NSView {
             if index < tiles.count {
                 let tile = tiles[index]
                 let rect = CGRect(x: tile.x, y: tile.y, width: max(tile.width, 0), height: max(tile.height, 0))
-                let signature = "\(tile.id)|\(Int(tile.x.rounded()))|\(Int(tile.y.rounded()))|\(Int(rect.width.rounded()))|\(Int(rect.height.rounded()))|\(tile.header)|\(tile.showsLabel)|\(tile.name)|\(tile.sizeText)"
+                let signature = "\(tile.id)|\(Int(tile.x.rounded()))|\(Int(tile.y.rounded()))|\(Int(rect.width.rounded()))|\(Int(rect.height.rounded()))|\(tile.header)|\(tile.depth)|\(tile.showsLabel)|\(tile.name)|\(tile.sizeText)|\(scheme == .dark ? 1 : 0)"
                 if box.name == signature {
                     let hidden = rect.width < 1 || rect.height < 1
                     box.isHidden = hidden
@@ -336,8 +336,15 @@ final class TreemapMapView: NSView {
                 box.name = signature
                 box.frame = rect
                 box.isHidden = rect.width < 1 || rect.height < 1
-                box.backgroundColor = fillColor(tile: tile, scheme: scheme)
+                box.colors = cushionColors(tile: tile, scheme: scheme)
                 box.cornerRadius = min(5, max(2, min(rect.width, rect.height) / 4))
+                if rect.width >= 4, rect.height >= 4 {
+                    box.borderWidth = 0.5
+                    box.borderColor = borderColor(group: tile.header > 1, scheme: scheme)
+                } else {
+                    box.borderWidth = 0
+                    box.borderColor = nil
+                }
                 box.contents = nil
                 box.contentsScale = scale
                 box.shouldRasterize = false
@@ -398,27 +405,43 @@ final class TreemapMapView: NSView {
         box.insertSublayer(line, at: 0)
     }
 
-    private var fillColors: [UInt64: CGColor] = [:]
+    private var cushionColorCache: [UInt64: [CGColor]] = [:]
+    private let lightLeafBorder = NSColor.black.withAlphaComponent(0.16).cgColor
+    private let darkLeafBorder = NSColor.black.withAlphaComponent(0.30).cgColor
+    private let lightGroupBorder = NSColor.black.withAlphaComponent(0.22).cgColor
+    private let darkGroupBorder = NSColor.white.withAlphaComponent(0.10).cgColor
 
-    /// Kind and scheme colors are shared across zoom samples. Building a new
-    /// NSColor for every tile was part of the wide-folder tail.
-    private func fillColor(tile: TileDraw, scheme: ColorScheme) -> CGColor {
+    private func borderColor(group: Bool, scheme: ColorScheme) -> CGColor {
+        if group {
+            return scheme == .dark ? darkGroupBorder : lightGroupBorder
+        }
+        return scheme == .dark ? darkLeafBorder : lightLeafBorder
+    }
+
+    /// Kind, scheme, depth, and variant colors are shared across zoom samples.
+    /// Keying by `variant = tile.id % 5` keeps the cache bounded across wide folders.
+    private func cushionColors(tile: TileDraw, scheme: ColorScheme) -> [CGColor] {
         let group = tile.header > 1
+        let variant = UInt32(tile.id % 5)
+        let depthBucket = group ? min(max(tile.depth, 0), 5) : 0
         let key = (UInt64(tile.kind.rawValue) << 16)
             | (scheme == .dark ? 2 : 1)
             | (group ? 4 : 0)
-            | (UInt64(tile.id) << 32)
-        if let cached = fillColors[key] { return cached }
-        let rgb = QuadratTheme.components(tile.kind, scheme, variant: tile.id)
-        let scale = group ? 0.62 : 1.0
-        let color = NSColor(
-            calibratedRed: rgb.0 * scale,
-            green: rgb.1 * scale,
-            blue: rgb.2 * scale,
-            alpha: 1
-        ).cgColor
-        fillColors[key] = color
-        return color
+            | (UInt64(depthBucket) << 8)
+            | (UInt64(variant) << 24)
+        if let cached = cushionColorCache[key] { return cached }
+        let raw = QuadratTheme.components(tile.kind, scheme, variant: variant)
+        let scale: CGFloat = group ? CGFloat(max(0.54, 0.68 - Double(depthBucket) * 0.025)) : 1.0
+        let base = (raw.0 * scale, raw.1 * scale, raw.2 * scale)
+        let stops: [CGFloat] = group
+            ? [0.10, 0.02, -0.03, -0.16]
+            : [scheme == .dark ? 0.14 : 0.16, 0.03, -0.04, scheme == .dark ? -0.22 : -0.18]
+        let colors = stops.map { delta -> CGColor in
+            let c = QuadratTheme.adjusted(base, delta: delta)
+            return NSColor(calibratedRed: c.0, green: c.1, blue: c.2, alpha: 1).cgColor
+        }
+        cushionColorCache[key] = colors
+        return colors
     }
 
     /// Labels that are on screen. A zoom out has to restore the ones a deeper picture hid.
@@ -435,9 +458,12 @@ final class TreemapMapView: NSView {
         guard tileLayers.count < count else { return }
         let scale = resolvedScale
         while tileLayers.count < count {
-            let box = CALayer()
+            let box = CAGradientLayer()
             box.contentsScale = scale
             box.shouldRasterize = false
+            box.startPoint = CGPoint(x: 0, y: 0)
+            box.endPoint = CGPoint(x: 1, y: 1)
+            box.locations = [0.0, 0.16, 0.82, 1.0]
             let label = CATextLayer()
             label.contentsScale = scale
             label.fontSize = 12
