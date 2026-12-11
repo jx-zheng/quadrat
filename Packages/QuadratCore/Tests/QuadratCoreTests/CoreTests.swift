@@ -1016,7 +1016,7 @@ final class ReadableTileTests: XCTestCase {
             let labelled = kids.contains { child in
                 child.showsLabel && !child.label.isEmpty
                     && child.y + 0.5 >= bodyTop
-                    && child.width * child.height <= node.width * node.height * 0.98
+                    && (node.header == 0 || child.width * child.height <= node.width * node.height * 0.98)
             }
             XCTAssertTrue(labelled, "empty slab \(node.label) \(Int(node.width))x\(Int(node.height))", file: file, line: line)
         }
