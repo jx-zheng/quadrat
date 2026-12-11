@@ -390,6 +390,7 @@ public struct TreemapLayout: Equatable, Sendable {
                 }
             }
             if fixed { continue }
+            if options.maxHeaderDepth == 0 { continue }
             nodes[index].width = 0
             nodes[index].height = 0
             nodes[index].showsLabel = false
