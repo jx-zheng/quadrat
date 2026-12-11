@@ -35,7 +35,7 @@ enum SnapshotRunner {
                 }
                 if index == 4 {
                     assertScreenFourAgrees(model)
-                    requireCardMissesHoverTile(model)
+                    requireCardFitsInBounds(model)
                 }
             }
         }
@@ -745,8 +745,8 @@ enum SnapshotRunner {
         FileHandle.standardError.write(Data("truncatedLabels 0 in \(context)\n".utf8))
     }
 
-    /// The hover card sits offset from the cursor and must not cover the highlighted tile.
-    private static func requireCardMissesHoverTile(_ model: AppModel) {
+    /// The hover card sits offset from the cursor within the treemap bounds and must not cover the pointer.
+    private static func requireCardFitsInBounds(_ model: AppModel) {
         guard let hover = model.hover,
               let tile = model.picture.tiles.first(where: { $0.id == hover && $0.width > 1 && $0.height > 1 }) else {
             FileHandle.standardError.write(Data("screen 4 has no hover tile for the card gate\n".utf8))
@@ -765,11 +765,17 @@ enum SnapshotRunner {
             x: origin.x, y: origin.y,
             width: HoverCardLayout.cardWidth, height: HoverCardLayout.cardHeight
         )
-        if card.intersects(tileRect) {
-            FileHandle.standardError.write(Data("hover card occludes tile \(tile.name) card=\(Int(card.x)),\(Int(card.y)) \(Int(card.width))x\(Int(card.height)) tile=\(Int(tile.x)),\(Int(tile.y)) \(Int(tile.width))x\(Int(tile.height))\n".utf8))
+        let outOfBounds = card.minX < HoverCardLayout.padding - 0.1
+            || card.minY < HoverCardLayout.padding - 0.1
+            || card.maxX > boundsW - HoverCardLayout.padding + 0.1
+            || card.maxY > boundsH - HoverCardLayout.padding + 0.1
+        let coversCursor = cursorX >= card.minX && cursorX <= card.maxX
+            && cursorY >= card.minY && cursorY <= card.maxY
+        if outOfBounds || coversCursor {
+            FileHandle.standardError.write(Data("hover card invalid for \(tile.name) card=\(Int(card.x)),\(Int(card.y)) \(Int(card.width))x\(Int(card.height)) cursor=\(Int(cursorX)),\(Int(cursorY))\n".utf8))
             exit(1)
         }
-        FileHandle.standardError.write(Data("hoverCardMissesTile \(tile.name)\n".utf8))
+        FileHandle.standardError.write(Data("hoverCardFitsInBounds \(tile.name)\n".utf8))
     }
 
     /// screen-4, the volume root, and home, at 2880×1800 (2× of 1440×900).

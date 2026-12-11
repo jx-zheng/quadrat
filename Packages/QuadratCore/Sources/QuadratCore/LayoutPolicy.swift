@@ -426,7 +426,7 @@ public struct TileGrid: Equatable, Sendable {
     }
 
     /// Smallest visible tile that contains the point. Looks only at the cells the rects were dropped into.
-    public func hit(nodes: [TreemapNode], x: Double, y: Double) -> UInt32? {
+    public func hitIndex(nodes: [TreemapNode], x: Double, y: Double) -> Int? {
         guard columns > 0, rows > 0, cellWidth > 0, cellHeight > 0 else { return nil }
         let gx = Self.clamp(Int(floor((x - originX) / cellWidth)), 0, columns - 1)
         let gy = Self.clamp(Int(floor((y - originY) / cellHeight)), 0, rows - 1)
@@ -450,7 +450,12 @@ public struct TileGrid: Equatable, Sendable {
                 }
             }
         }
-        return best.map { nodes[$0].id }
+        return best
+    }
+
+    /// ID of the smallest visible tile that contains the point.
+    public func hit(nodes: [TreemapNode], x: Double, y: Double) -> UInt32? {
+        hitIndex(nodes: nodes, x: x, y: y).map { nodes[$0].id }
     }
 
     private static func clamp(_ value: Int, _ low: Int, _ high: Int) -> Int {

@@ -41,11 +41,7 @@ struct RootView: View {
             } else {
                 Color.clear.frame(width: 68, height: 12)
             }
-            if model.phase == .picker {
-                Text("Quadrat")
-                    .font(.system(size: 13, weight: .semibold))
-                Spacer()
-            }
+            Spacer()
         }
         .padding(.horizontal, 12)
         .frame(height: model.phase == .picker ? 28 : 0)
@@ -395,12 +391,22 @@ struct WorkspaceView: View {
                     Circle().fill(Color(hex: 0x28C840)).frame(width: 12, height: 12)
                 }
             }
-            Button { model.zoomOut() } label: { Text("‹").font(.system(size: 16, weight: .semibold)) }
-                .disabled(!model.isZoomed)
-                .accessibilityLabel("Back")
-            Button { model.zoomForward() } label: { Text("›").font(.system(size: 16, weight: .semibold)) }
-                .disabled(model.forwardStack.isEmpty)
-                .accessibilityLabel("Forward")
+            Button { model.zoomOut() } label: {
+                Text("‹")
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(width: 28, height: 28)
+                    .contentShape(RoundedRectangle(cornerRadius: 6))
+            }
+            .disabled(!model.isZoomed)
+            .accessibilityLabel("Back")
+            Button { model.zoomForward() } label: {
+                Text("›")
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(width: 28, height: 28)
+                    .contentShape(RoundedRectangle(cornerRadius: 6))
+            }
+            .disabled(model.forwardStack.isEmpty)
+            .accessibilityLabel("Forward")
             VStack(spacing: 1) {
                 Text(model.phase == .scanning ? (model.activeVolume?.name ?? "Scanning") : currentTitle)
                     .font(.system(size: 13, weight: .semibold))

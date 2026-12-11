@@ -1173,7 +1173,7 @@ final class ReadableTileTests: XCTestCase {
         XCTAssertFalse(OpaqueName.isHashOrUUID("Photos Library.photoslibrary"))
     }
 
-    func testHoverCardDoesNotCoverTheTile() {
+    func testHoverCardFollowsCursorWithinBounds() {
         let boundsW = 1200.0
         let boundsH = 760.0
         let cases: [(String, HoverCardLayout.Rect, Double, Double)] = [
@@ -1194,20 +1194,30 @@ final class ReadableTileTests: XCTestCase {
                 x: origin.x, y: origin.y,
                 width: HoverCardLayout.cardWidth, height: HoverCardLayout.cardHeight
             )
-            XCTAssertFalse(card.intersects(tile), "\(name) card covers the tile at \(origin)")
+            let coversCursor = cursorX >= card.minX && cursorX <= card.maxX
+                && cursorY >= card.minY && cursorY <= card.maxY
+            XCTAssertFalse(coversCursor, "\(name) card covers the cursor at \(origin)")
             XCTAssertGreaterThanOrEqual(origin.x, HoverCardLayout.padding, name)
             XCTAssertGreaterThanOrEqual(origin.y, HoverCardLayout.padding, name)
             XCTAssertLessThanOrEqual(origin.x + card.width, boundsW - HoverCardLayout.padding + 0.1, name)
             XCTAssertLessThanOrEqual(origin.y + card.height, boundsH - HoverCardLayout.padding + 0.1, name)
         }
-        // Below-right of the pointer when that spot is free of the tile and the window edge.
+        // Huge tile: card stays anchored above-right of the cursor rather than jumping to the tile's edge.
+        let huge = HoverCardLayout.origin(
+            cursorX: 400, cursorY: 300,
+            tile: HoverCardLayout.Rect(x: 40, y: 40, width: 820, height: 560),
+            boundsWidth: boundsW, boundsHeight: boundsH
+        )
+        XCTAssertEqual(huge.x, 400 + HoverCardLayout.offset, accuracy: 0.1)
+        XCTAssertEqual(huge.y, 300 - HoverCardLayout.offset - HoverCardLayout.cardHeight, accuracy: 0.1)
+
+        // Below-right of the pointer when above-right is off the top of the window.
         let open = HoverCardLayout.origin(
             cursorX: 40, cursorY: 40,
             tile: HoverCardLayout.Rect(x: 400, y: 400, width: 80, height: 60),
             boundsWidth: boundsW, boundsHeight: boundsH
         )
         XCTAssertEqual(open.x, 40 + HoverCardLayout.offset, accuracy: 0.1)
-        // Above-right is off the top of the window, so the card flips below the pointer.
         XCTAssertEqual(open.y, 40 + HoverCardLayout.offset, accuracy: 0.1)
         let above = HoverCardLayout.origin(
             cursorX: 200, cursorY: 400,
@@ -1216,6 +1226,29 @@ final class ReadableTileTests: XCTestCase {
         )
         XCTAssertEqual(above.x, 200 + HoverCardLayout.offset, accuracy: 0.1)
         XCTAssertEqual(above.y, 400 - HoverCardLayout.offset - HoverCardLayout.cardHeight, accuracy: 0.1)
+    }
+
+    func testTileGridHitIndexDistinguishesDuplicateIDs() {
+        let sharedAggregateID = TileFold.remainderID(parent: 42)
+        let root = TreemapNode(
+            id: 1, x: 0, y: 0, width: 800, height: 400,
+            header: 0, childStart: 0, childCount: 2, showsLabel: false, depth: 0,
+            isRemainder: false, isDepthCapped: false, foldedCount: 0, headerTitle: "", sizeBytes: 100, label: "root"
+        )
+        let left = TreemapNode(
+            id: sharedAggregateID, x: 0, y: 0, width: 380, height: 400,
+            header: 0, childStart: 0, childCount: 0, showsLabel: true, depth: 1,
+            isRemainder: true, isDepthCapped: false, foldedCount: 5, headerTitle: "", sizeBytes: 50, label: "5 smaller items"
+        )
+        let right = TreemapNode(
+            id: sharedAggregateID, x: 420, y: 0, width: 380, height: 400,
+            header: 0, childStart: 0, childCount: 0, showsLabel: true, depth: 1,
+            isRemainder: true, isDepthCapped: false, foldedCount: 5, headerTitle: "", sizeBytes: 50, label: "5 smaller items"
+        )
+        let nodes = [root, left, right]
+        let grid = TileGrid.build(nodes: nodes, root: 0)
+        XCTAssertEqual(grid.hitIndex(nodes: nodes, x: 150, y: 200), 1)
+        XCTAssertEqual(grid.hitIndex(nodes: nodes, x: 600, y: 200), 2)
     }
 
     func testGroupingStopsAtTwoLevelsAndHashesStayFolded() {

@@ -40,6 +40,7 @@ final class TreemapMapView: NSView {
     private var tracking: NSTrackingArea?
     private var lastNotified: UInt32?
     private var lastCardID: UInt32?
+    private var lastHoveredRect: CGRect?
     private var layingOut = false
     /// Set once the pointer has moved. Snapshots pin a hover without this.
     var trackedCursor: CGPoint?
@@ -50,10 +51,10 @@ final class TreemapMapView: NSView {
     var cardCopy: ((UInt32) -> HoverCardCopy)?
 
     /// The card is built once. Hover only moves it and replaces its text.
-    func positionCard(id: UInt32?, cursor: CGPoint?) {
+    func positionCard(id: UInt32?, rect: CGRect? = nil, cursor: CGPoint?) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        guard let id, let rect = rects[id] else {
+        guard let id, let rect = rect ?? rects[id] else {
             cardLayer.isHidden = true
             cursorLayer.isHidden = true
             lastCardID = nil
@@ -202,6 +203,7 @@ final class TreemapMapView: NSView {
         shownPicture = picture
         shownScheme = scheme
         trackedCursor = nil
+        lastHoveredRect = nil
         positionCard(id: nil, cursor: nil)
         tileLayout = picture.layout
         rects.removeAll(keepingCapacity: true)
@@ -213,9 +215,13 @@ final class TreemapMapView: NSView {
     }
 
     func highlight(id: UInt32?) {
+        highlight(rect: id.flatMap { rects[$0] })
+    }
+
+    func highlight(rect: CGRect?) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if let id, let rect = rects[id] {
+        if let rect {
             highlightLayer.frame = rect.insetBy(dx: 1, dy: 1)
             highlightLayer.isHidden = false
         } else {
@@ -228,12 +234,19 @@ final class TreemapMapView: NSView {
     @discardableResult
     func moveHover(to point: CGPoint) -> UInt32? {
         let hit = Self.signposter.beginInterval("hit-test")
-        let raw = tileLayout.index.hit(nodes: tileLayout.nodes, x: point.x, y: point.y)
-        let id = raw.flatMap { rects[$0] == nil ? nil : $0 }
+        let hitIndex = tileLayout.index.hitIndex(nodes: tileLayout.nodes, x: point.x, y: point.y)
+        let hitNode: TreemapNode? = hitIndex.flatMap { idx in
+            let node = tileLayout.nodes[idx]
+            guard rects[node.id] != nil, node.width >= 1, node.height >= 1 else { return nil }
+            return node
+        }
+        let id = hitNode?.id
+        let rect = hitNode.map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
+        lastHoveredRect = rect
         Self.signposter.endInterval("hit-test", hit)
 
         let mark = Self.signposter.beginInterval("highlight")
-        highlight(id: id)
+        highlight(rect: rect)
         CATransaction.flush()
         Self.signposter.endInterval("highlight", mark)
         return id
@@ -259,7 +272,7 @@ final class TreemapMapView: NSView {
         let id = moveHover(to: point)
         hoverSerial &+= 1
         hoverChangedAt = CACurrentMediaTime()
-        positionCard(id: id, cursor: point)
+        positionCard(id: id, rect: lastHoveredRect, cursor: point)
         CATransaction.flush()
         hoverCommittedAt = CACurrentMediaTime()
         Self.signposter.endInterval("hover-frame", frame)
@@ -271,7 +284,8 @@ final class TreemapMapView: NSView {
 
     override func mouseExited(with event: NSEvent) {
         trackedCursor = nil
-        highlight(id: nil)
+        lastHoveredRect = nil
+        highlight(rect: nil)
         positionCard(id: nil, cursor: nil)
         CATransaction.flush()
         if lastNotified != nil {
