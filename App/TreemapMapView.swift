@@ -11,8 +11,8 @@ struct HoverCardCopy {
     var meta: String
 }
 
-/// Each tile is its own layer: a rounded rect fill, optional vector hatch, and a text layer.
-/// Hover only moves the highlight layer. Nothing here assigns a contents image.
+/// All tiles are rendered into a single WinDirStat-style recursive cushion bitmap on `tilesLayer`.
+/// Hover only moves the highlight and card layers without redrawing tiles.
 final class TreemapMapView: NSView {
     static let signposter = OSSignposter(subsystem: "app.quadrat.Quadrat", category: "treemap")
 
@@ -30,13 +30,12 @@ final class TreemapMapView: NSView {
     private let cardPath = CATextLayer()
     private let cardSize = CATextLayer()
     private let cardMeta = CATextLayer()
-    private var tileLayers: [CALayer] = []
-    private var labelLayers: [CATextLayer] = []
-    private var headerLayers: [CALayer] = []
     private var tileLayout = TreemapLayout()
     private var rects: [UInt32: CGRect] = [:]
     private var shownPicture: MapPicture?
     private var shownScheme: ColorScheme?
+    private var renderedWidth: Int = 0
+    private var renderedHeight: Int = 0
     private var tracking: NSTrackingArea?
     private var lastNotified: UInt32?
     private var lastCardID: UInt32?
@@ -116,9 +115,14 @@ final class TreemapMapView: NSView {
         layer?.isGeometryFlipped = true
         highlightLayer.borderWidth = 2
         highlightLayer.borderColor = NSColor.black.withAlphaComponent(0.9).cgColor
-        highlightLayer.cornerRadius = 3
+        highlightLayer.cornerRadius = 0
         highlightLayer.isHidden = true
         highlightLayer.zPosition = 1
+        tilesLayer.cornerRadius = 0
+        tilesLayer.contentsGravity = .resize
+        tilesLayer.magnificationFilter = .linear
+        tilesLayer.minificationFilter = .linear
+        tilesLayer.contentsScale = 1
         let arrow = CGMutablePath()
         arrow.move(to: CGPoint(x: 1, y: 1))
         arrow.addLine(to: CGPoint(x: 1, y: 16))
@@ -177,7 +181,7 @@ final class TreemapMapView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         tilesLayer.frame = bounds
-        tilesLayer.contentsScale = scale
+        tilesLayer.contentsScale = 1
         highlightLayer.contentsScale = scale
         cardLayer.contentsScale = scale
         cardTitle.contentsScale = scale
@@ -186,6 +190,14 @@ final class TreemapMapView: NSView {
         cardMeta.contentsScale = scale
         layer?.contentsScale = scale
         CATransaction.commit()
+        if let picture = shownPicture, let scheme = shownScheme {
+            let targetW = Int(ceil(picture.width > 0 ? picture.width : bounds.width))
+            let targetH = Int(ceil(picture.height > 0 ? picture.height : bounds.height))
+            if targetW > 0, targetH > 0,
+               (tilesLayer.contents == nil || targetW != renderedWidth || targetH != renderedHeight) {
+                applyTiles(picture, scheme: scheme)
+            }
+        }
         // The first SwiftUI update can run before the view has a size.
         // Place a pinned card again once the bounds are real.
         if trackedCursor == nil, let id = lastCardID, bounds.width > 8, bounds.height > 8 {
@@ -210,7 +222,7 @@ final class TreemapMapView: NSView {
         for tile in picture.tiles {
             rects[tile.id] = CGRect(x: tile.x, y: tile.y, width: tile.width, height: tile.height)
         }
-        applyTiles(picture.tiles, scheme: scheme)
+        applyTiles(picture, scheme: scheme)
         return true
     }
 
@@ -306,204 +318,209 @@ final class TreemapMapView: NSView {
         Self.signposter.emitEvent("draw", "\(width)x\(height)")
     }
 
-    private func applyTiles(_ tiles: [TileDraw], scheme: ColorScheme) {
-        let scale = resolvedScale
-        ensurePool(count: max(tiles.count, 1))
+    func visibleLabelCount() -> Int { 0 }
+
+    func renderedTileCount() -> Int { rects.count }
+
+    func hasCushionImage() -> Bool { tilesLayer.contents != nil }
+
+    private func applyTiles(_ picture: MapPicture, scheme: ColorScheme) {
+        let targetW = Int(ceil(picture.width > 0 ? picture.width : bounds.width))
+        let targetH = Int(ceil(picture.height > 0 ? picture.height : bounds.height))
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let canvas = scheme == .dark
             ? NSColor(calibratedRed: 0.11, green: 0.11, blue: 0.12, alpha: 1).cgColor
             : NSColor(calibratedWhite: 0.95, alpha: 1).cgColor
         tilesLayer.backgroundColor = canvas
-        for index in tileLayers.indices {
-            let box = tileLayers[index]
-            let label = labelLayers[index]
-            let band = headerLayers[index]
-            if index < tiles.count {
-                let tile = tiles[index]
-                let rect = CGRect(x: tile.x, y: tile.y, width: max(tile.width, 0), height: max(tile.height, 0))
-                let signature = "\(tile.id)|\(Int(tile.x.rounded()))|\(Int(tile.y.rounded()))|\(Int(rect.width.rounded()))|\(Int(rect.height.rounded()))|\(tile.header)|\(tile.depth)|\(tile.showsLabel)|\(tile.name)|\(tile.sizeText)|\(scheme == .dark ? 1 : 0)"
-                if box.name == signature {
-                    let hidden = rect.width < 1 || rect.height < 1
-                    box.isHidden = hidden
-                    // Zooming in hides the layers this view is not using, and leaves
-                    // their stamp in place. A matching stamp on the way back out still
-                    // has to show the text again.
-                    label.isHidden = hidden || !tile.showsLabel || tile.name.isEmpty
-                    band.isHidden = hidden || tile.header <= 1 || !tile.showsLabel
-                    continue
-                }
-                box.name = signature
-                box.frame = rect
-                box.isHidden = rect.width < 1 || rect.height < 1
-                box.backgroundColor = baseTileColor(tile: tile, scheme: scheme)
-                box.cornerRadius = min(5, max(2, min(rect.width, rect.height) / 4))
-                if rect.width >= 4, rect.height >= 4 {
-                    box.borderWidth = 0.5
-                    box.borderColor = borderColor(group: tile.header > 1, scheme: scheme)
-                    box.contents = Self.cushionOverlay
-                    box.contentsCenter = CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
-                    box.contentsGravity = .resize
-                } else {
-                    box.borderWidth = 0
-                    box.borderColor = nil
-                    box.contents = nil
-                }
-                box.contentsScale = scale
-                box.shouldRasterize = false
-                box.masksToBounds = true
-                box.sublayers?.filter { $0.name == "hatch" }.forEach { $0.removeFromSuperlayer() }
-                if tile.hatched {
-                    addHatch(to: box, size: rect.size, scale: scale)
-                }
-                let drawn = tile.showsLabel ? LabelFit.render(
-                    name: tile.name, sizeText: tile.sizeText,
-                    tileWidth: rect.width, tileHeight: rect.height, header: tile.header
-                ) : nil
-                if tile.header > 1, drawn != nil {
-                    band.isHidden = false
-                    band.frame = CGRect(x: 0, y: 0, width: rect.width, height: tile.header)
-                    band.backgroundColor = NSColor.black.withAlphaComponent(scheme == .dark ? 0.28 : 0.16).cgColor
-                    label.frame = CGRect(x: 8, y: 1, width: max(0, rect.width - 16), height: max(0, tile.header - 2))
-                } else {
-                    band.isHidden = true
-                    let lines = max(1, drawn?.nameLines.count ?? 1) + 1
-                    let textHeight = min(rect.height - 8, CGFloat(lines) * 16)
-                    label.frame = CGRect(x: 8, y: 6, width: max(0, rect.width - 16), height: max(0, textHeight))
-                }
-                label.string = drawn?.text ?? ""
-                label.isWrapped = false
-                label.isHidden = drawn == nil || tile.name.isEmpty
-                label.contentsScale = scale
-                label.truncationMode = .none
-            } else {
-                box.isHidden = true
-                label.isHidden = true
-                band.isHidden = true
-                box.name = nil
-            }
+        highlightLayer.borderColor = (scheme == .dark ? NSColor.white : NSColor.black).withAlphaComponent(0.9).cgColor
+        if targetW > 0, targetH > 0 {
+            tilesLayer.contents = CushionRenderer.render(
+                picture: picture, width: targetW, height: targetH, scheme: scheme
+            )
+            renderedWidth = targetW
+            renderedHeight = targetH
+        } else {
+            tilesLayer.contents = nil
+            renderedWidth = 0
+            renderedHeight = 0
         }
         CATransaction.commit()
     }
+}
 
-    private func addHatch(to box: CALayer, size: CGSize, scale: CGFloat) {
-        let spacing: CGFloat = 8
-        let path = CGMutablePath()
-        var x = -size.height
-        while x < size.width {
-            path.move(to: CGPoint(x: x, y: size.height))
-            path.addLine(to: CGPoint(x: x + size.height, y: 0))
-            x += spacing
+/// van Wijk & van de Wetering (1999) recursive 2D parabolic cushion shading.
+/// Accumulates the quadratic height surface from parent folders down to leaf tiles
+/// and rasterizes into a single viewport-sized CGImage.
+private enum CushionRenderer {
+    private struct Surface {
+        var ax: Double = 0
+        var bx: Double = 0
+        var ay: Double = 0
+        var by: Double = 0
+
+        mutating func addRidge(x1: Double, x2: Double, y1: Double, y2: Double, height h: Double) {
+            let w = x2 - x1
+            if w > 0 {
+                let f = 4.0 * h / w
+                ax -= f
+                bx += f * (x1 + x2)
+            }
+            let ht = y2 - y1
+            if ht > 0 {
+                let f = 4.0 * h / ht
+                ay -= f
+                by += f * (y1 + y2)
+            }
         }
-        let line = CAShapeLayer()
-        line.name = "hatch"
-        line.contentsScale = scale
-        line.shouldRasterize = false
-        line.path = path
-        line.strokeColor = NSColor.white.withAlphaComponent(0.35).cgColor
-        line.lineWidth = 1
-        line.fillColor = nil
-        line.frame = CGRect(origin: .zero, size: size)
-        line.zPosition = 0
-        box.insertSublayer(line, at: 0)
     }
 
-    /// Single shared 64x64 cushion-shading overlay (9-sliced across all tile CALayers)
-    /// so we get 3D bevel/pillow lighting with ~16 KB total memory instead of per-tile CAGradientLayers.
-    private static let cushionOverlay: CGImage? = {
-        let size = 64
-        guard let ctx = CGContext(
-            data: nil,
-            width: size,
-            height: size,
+    private static let h0: Double = 0.5
+    private static let attenuation: Double = 0.75
+    private static let ambient: Double = 0.15
+    private static let diffuse: Double = 0.85
+    private static let lightLen: Double = sqrt(1.0 + 1.0 + 100.0)
+    private static let lx: Double = -1.0 / lightLen
+    private static let ly: Double = -1.0 / lightLen
+    private static let lz: Double = 10.0 / lightLen
+
+    static func render(picture: MapPicture, width: Int, height: Int, scheme: ColorScheme) -> CGImage? {
+        guard width > 0, height > 0 else { return nil }
+        let pixelCount = width * height
+        var data = Data(count: pixelCount * 4)
+        let bgPixel: UInt32 = scheme == .dark ? 0xFF1C_1C1E : 0xFFF2_F2F2
+
+        var tileLookup: [UInt32: TileDraw] = [:]
+        tileLookup.reserveCapacity(picture.tiles.count)
+        for tile in picture.tiles {
+            tileLookup[tile.id] = tile
+        }
+
+        data.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt32.self) else { return }
+            let buffer = UnsafeMutableBufferPointer(start: base, count: pixelCount)
+            buffer.initialize(repeating: bgPixel)
+
+            func rasterize(
+                x: Double,
+                y: Double,
+                w: Double,
+                h: Double,
+                id: UInt32,
+                kind: ContentKind,
+                hatched: Bool,
+                surface: Surface
+            ) {
+                let ix0 = max(0, min(width, Int(x.rounded())))
+                let ix1 = max(ix0, min(width, Int((x + w).rounded())))
+                let iy0 = max(0, min(height, Int(y.rounded())))
+                let iy1 = max(iy0, min(height, Int((y + h).rounded())))
+                guard ix0 < ix1, iy0 < iy1 else { return }
+
+                let rgb = QuadratTheme.components(kind, scheme, variant: UInt32(id % 5))
+                let baseR = Double(rgb.0) * 255.0
+                let baseG = Double(rgb.1) * 255.0
+                let baseB = Double(rgb.2) * 255.0
+
+                for py in iy0..<iy1 {
+                    let ny = -(2.0 * surface.ay * (Double(py) + 0.5) + surface.by)
+                    let nyTerm = ny * ly + lz
+                    let nySqPlus1 = ny * ny + 1.0
+                    let row = py * width
+                    for px in ix0..<ix1 {
+                        let nx = -(2.0 * surface.ax * (Double(px) + 0.5) + surface.bx)
+                        let cosTheta = (nx * lx + nyTerm) / sqrt(nx * nx + nySqPlus1)
+                        let intensity = ambient + diffuse * max(0.0, cosTheta)
+                        var r = baseR * intensity
+                        var g = baseG * intensity
+                        var b = baseB * intensity
+                        if hatched && ((px + py) & 7 == 0) {
+                            r = r * 0.65 + 255.0 * 0.35
+                            g = g * 0.65 + 255.0 * 0.35
+                            b = b * 0.65 + 255.0 * 0.35
+                        }
+                        let ri = UInt32(min(255.0, max(0.0, r)))
+                        let gi = UInt32(min(255.0, max(0.0, g)))
+                        let bi = UInt32(min(255.0, max(0.0, b)))
+                        buffer[row + px] = 0xFF00_0000 | (ri << 16) | (gi << 8) | bi
+                    }
+                }
+            }
+
+            let nodes = picture.layout.nodes
+            let childIndex = picture.layout.childIndex
+            let root = picture.layout.root
+            if nodes.indices.contains(root), nodes.count > 1 {
+                func walk(_ nodeIndex: Int, surface: Surface) {
+                    let node = nodes[nodeIndex]
+                    guard node.width > 0, node.height > 0 else { return }
+                    var current = surface
+                    if node.depth >= 1 {
+                        let h = h0 * pow(attenuation, Double(node.depth - 1))
+                        current.addRidge(
+                            x1: node.x, x2: node.x + node.width,
+                            y1: node.y, y2: node.y + node.height,
+                            height: h
+                        )
+                    }
+                    var hasVisibleChild = false
+                    if node.childCount > 0 {
+                        let start = node.childStart
+                        let end = start + node.childCount
+                        if start >= 0, end <= childIndex.count {
+                            for slot in start..<end {
+                                let childIdx = childIndex[slot]
+                                if nodes.indices.contains(childIdx),
+                                   nodes[childIdx].width >= 1,
+                                   nodes[childIdx].height >= 1 {
+                                    hasVisibleChild = true
+                                    walk(childIdx, surface: current)
+                                }
+                            }
+                        }
+                    }
+                    if !hasVisibleChild, node.depth >= 1, node.width >= 1, node.height >= 1 {
+                        let tile = tileLookup[node.id]
+                        rasterize(
+                            x: node.x, y: node.y, w: node.width, h: node.height,
+                            id: node.id,
+                            kind: tile?.kind ?? .other,
+                            hatched: tile?.hatched ?? false,
+                            surface: current
+                        )
+                    }
+                }
+                walk(root, surface: Surface())
+            } else {
+                for tile in picture.tiles where tile.width >= 1 && tile.height >= 1 {
+                    var surface = Surface()
+                    let h = h0 * pow(attenuation, Double(max(0, tile.depth - 1)))
+                    surface.addRidge(
+                        x1: tile.x, x2: tile.x + tile.width,
+                        y1: tile.y, y2: tile.y + tile.height,
+                        height: h
+                    )
+                    rasterize(
+                        x: tile.x, y: tile.y, w: tile.width, h: tile.height,
+                        id: tile.id, kind: tile.kind, hatched: tile.hatched, surface: surface
+                    )
+                }
+            }
+        }
+
+        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        return CGImage(
+            width: width,
+            height: height,
             bitsPerComponent: 8,
-            bytesPerRow: size * 4,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
             space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-        let colors = [
-            CGColor(red: 1, green: 1, blue: 1, alpha: 0.16),
-            CGColor(red: 1, green: 1, blue: 1, alpha: 0.02),
-            CGColor(red: 0, green: 0, blue: 0, alpha: 0.02),
-            CGColor(red: 0, green: 0, blue: 0, alpha: 0.22)
-        ] as CFArray
-        let locations: [CGFloat] = [0.0, 0.22, 0.78, 1.0]
-        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: locations) {
-            ctx.drawLinearGradient(
-                grad,
-                start: CGPoint(x: 0, y: CGFloat(size)),
-                end: CGPoint(x: CGFloat(size), y: 0),
-                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
-            )
-        }
-        return ctx.makeImage()
-    }()
-
-    private var tileColorCache: [UInt64: CGColor] = [:]
-    private let lightLeafBorder = NSColor.black.withAlphaComponent(0.16).cgColor
-    private let darkLeafBorder = NSColor.black.withAlphaComponent(0.30).cgColor
-    private let lightGroupBorder = NSColor.black.withAlphaComponent(0.22).cgColor
-    private let darkGroupBorder = NSColor.white.withAlphaComponent(0.10).cgColor
-
-    private func borderColor(group: Bool, scheme: ColorScheme) -> CGColor {
-        if group {
-            return scheme == .dark ? darkGroupBorder : lightGroupBorder
-        }
-        return scheme == .dark ? darkLeafBorder : lightLeafBorder
-    }
-
-    /// Kind, scheme, depth, and variant colors are shared across zoom samples.
-    /// Keying by `variant = tile.id % 5` keeps the cache bounded across wide folders.
-    private func baseTileColor(tile: TileDraw, scheme: ColorScheme) -> CGColor {
-        let group = tile.header > 1
-        let variant = UInt32(tile.id % 5)
-        let depthBucket = group ? min(max(tile.depth, 0), 5) : 0
-        let key = (UInt64(tile.kind.rawValue) << 16)
-            | (scheme == .dark ? 2 : 1)
-            | (group ? 4 : 0)
-            | (UInt64(depthBucket) << 8)
-            | (UInt64(variant) << 24)
-        if let cached = tileColorCache[key] { return cached }
-        let raw = QuadratTheme.components(tile.kind, scheme, variant: variant)
-        let scale: CGFloat = group ? CGFloat(max(0.54, 0.68 - Double(depthBucket) * 0.025)) : 1.0
-        let color = NSColor(calibratedRed: raw.0 * scale, green: raw.1 * scale, blue: raw.2 * scale, alpha: 1).cgColor
-        tileColorCache[key] = color
-        return color
-    }
-
-    /// Labels that are on screen. A zoom out has to restore the ones a deeper picture hid.
-    func visibleLabelCount() -> Int {
-        labelLayers.reduce(0) { count, label in
-            guard !label.isHidden else { return count }
-            if let text = label.string as? String, !text.isEmpty { return count + 1 }
-            if let text = label.string as? NSAttributedString, text.length > 0 { return count + 1 }
-            return count
-        }
-    }
-
-    private func ensurePool(count: Int) {
-        guard tileLayers.count < count else { return }
-        let scale = resolvedScale
-        while tileLayers.count < count {
-            let box = CALayer()
-            box.contentsScale = scale
-            box.shouldRasterize = false
-            let label = CATextLayer()
-            label.contentsScale = scale
-            label.fontSize = 12
-            label.foregroundColor = NSColor.white.cgColor
-            label.alignmentMode = .left
-            label.isWrapped = false
-            label.truncationMode = .none
-            let band = CALayer()
-            band.zPosition = 0.5
-            label.zPosition = 1
-            box.addSublayer(band)
-            box.addSublayer(label)
-            tilesLayer.addSublayer(box)
-            tileLayers.append(box)
-            labelLayers.append(label)
-            headerLayers.append(band)
-        }
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
+        )
     }
 }

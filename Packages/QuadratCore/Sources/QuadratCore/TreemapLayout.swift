@@ -49,6 +49,7 @@ public struct TreemapOptions: Equatable, Sendable {
         _ = zoomed
         return TreemapOptions(
             metric: metric,
+            gap: 0,
             headerHeight: 0,
             maxHeaderDepth: 0,
             minRecurseWidth: 40,
@@ -156,7 +157,9 @@ public struct TreemapLayout: Equatable, Sendable {
                 }
                 // Keep the tile. A long chain title falls back to a name that still fits;
                 // never leave a hole or a nameless strip.
-                if nodes[index].header < 1 { nodes[index].header = max(child.header, 18) }
+                if options.maxHeaderDepth > 0, nodes[index].header < 1 {
+                    nodes[index].header = max(child.header, 18)
+                }
                 let header = nodes[index].header
                 let bytes = nodes[index].sizeBytes
                 let candidates = [combined, child.label, node.label, store.name(of: node.id), store.name(of: child.id)]
@@ -221,8 +224,10 @@ public struct TreemapLayout: Equatable, Sendable {
             let hasChild = Int(node.id) < store.firstChild.count && store.firstChild[Int(node.id)] != 0
             guard hasChild else { continue }
             guard node.width >= options.minTileWidth * 2, node.height >= options.minTileHeight * 2 else { continue }
-            let header = headerHeight(for: nodes[index].label, bytes: node.sizeBytes, width: node.width, height: node.height)
-            guard header > 0 else { continue }
+            let header = options.maxHeaderDepth == 0
+                ? 0.0
+                : headerHeight(for: nodes[index].label, bytes: node.sizeBytes, width: node.width, height: node.height)
+            if options.maxHeaderDepth > 0, header <= 0 { continue }
             if !labelFits(name: nodes[index].label, bytes: node.sizeBytes, width: node.width, height: node.height, header: header) {
                 let leafName = store.name(of: node.id)
                 guard labelFits(name: leafName, bytes: node.sizeBytes, width: node.width, height: node.height, header: header) else { continue }
@@ -273,12 +278,17 @@ public struct TreemapLayout: Equatable, Sendable {
                 let hasChild = Int(node.id) < store.firstChild.count && store.firstChild[Int(node.id)] != 0
                 guard hasChild else { continue }
                 var label = nodes[index].label
-                var header = headerHeight(for: label, bytes: node.sizeBytes, width: node.width, height: node.height)
-                if header == 0 {
+                var header = options.maxHeaderDepth == 0
+                    ? 0.0
+                    : headerHeight(for: label, bytes: node.sizeBytes, width: node.width, height: node.height)
+                if options.maxHeaderDepth > 0, header == 0 {
                     label = LabelFit.runtimeTitle(store.name(of: node.id)) ?? store.name(of: node.id)
                     header = headerHeight(for: label, bytes: node.sizeBytes, width: node.width, height: node.height)
+                } else if options.maxHeaderDepth == 0,
+                          let runtime = LabelFit.runtimeTitle(store.name(of: node.id)) {
+                    label = runtime
                 }
-                if header == 0, node.height > 80,
+                if options.maxHeaderDepth > 0, header == 0, node.height > 80,
                    labelFits(name: label, bytes: node.sizeBytes, width: node.width, height: node.height, header: 34) {
                     header = 34
                 }
@@ -316,7 +326,7 @@ public struct TreemapLayout: Equatable, Sendable {
                     nodes[child].showsLabel = false
                     nodes[index].childCount = 0
                 }
-            guard header > 0 else { continue }
+            if options.maxHeaderDepth > 0, header <= 0 { continue }
             nodes[index].label = label
             nodes[index].header = header
             if installChildren(
@@ -560,8 +570,11 @@ public struct TreemapLayout: Equatable, Sendable {
             let node = nodes[index]
             if BundleLeaf.isLeaf(store.name(of: node.id)) { continue }
             guard node.width >= options.minTileWidth * 2, node.height >= options.minTileHeight * 2 else { continue }
-            let header = headerHeight(for: nodes[index].label, bytes: node.sizeBytes, width: node.width, height: node.height)
-            guard header > 0, node.height > header + options.minTileHeight else { continue }
+            let header = options.maxHeaderDepth == 0
+                ? 0.0
+                : headerHeight(for: nodes[index].label, bytes: node.sizeBytes, width: node.width, height: node.height)
+            if options.maxHeaderDepth > 0, header <= 0 { continue }
+            guard node.height > header + options.minTileHeight else { continue }
             if !labelFits(name: nodes[index].label, bytes: node.sizeBytes, width: node.width, height: node.height, header: header) {
                 let leafName = store.name(of: node.id)
                 guard labelFits(name: leafName, bytes: node.sizeBytes, width: node.width, height: node.height, header: header) else { continue }

@@ -87,16 +87,18 @@ enum SnapshotRunner {
         let view = TreemapMapView(frame: NSRect(x: 0, y: 0, width: 1200, height: 760))
         view.backingScale = 2
         view.show(picture: rootPicture, scheme: .light)
-        let shownBefore = view.visibleLabelCount()
+        let tilesBefore = view.renderedTileCount()
+        let cushionBefore = view.hasCushionImage()
         view.show(picture: mid, scheme: .light)
         view.show(picture: deep, scheme: .light)
         view.show(picture: back, scheme: .light)
-        let shownAfter = view.visibleLabelCount()
+        let tilesAfter = view.renderedTileCount()
+        let cushionAfter = view.hasCushionImage()
         FileHandle.standardError.write(Data(
-            "layer labels before \(shownBefore) after \(shownAfter) rootTiles \(rootPicture.tiles.count) deepTiles \(deep.tiles.count)\n".utf8
+            "layer tiles before \(tilesBefore) after \(tilesAfter) visibleLabels \(view.visibleLabelCount()) rootTiles \(rootPicture.tiles.count) deepTiles \(deep.tiles.count)\n".utf8
         ))
-        if shownBefore == 0 || shownAfter != shownBefore {
-            FileHandle.standardError.write(Data("zoom-out hid labels on the live map\n".utf8))
+        if view.visibleLabelCount() != 0 || !cushionBefore || !cushionAfter || tilesBefore == 0 || tilesAfter != tilesBefore {
+            FileHandle.standardError.write(Data("zoom-out cushion map state differs from the first layout\n".utf8))
             exit(1)
         }
         func shoot(_ stage: String) {
@@ -405,21 +407,24 @@ enum SnapshotRunner {
             return zip(low, high).map { abs($0 - $1) }.max() ?? 255
         }
         let midY = pixelsHigh / 2
-        let interior = spread(x0: 80, x1: 160, y0: midY - 20, y1: midY + 20)
-        guard let left = sample(120, midY), let right = sample(pixelsWide - 80, midY) else { exit(1) }
-        if interior > 8 || left[2] < 40 {
-            FileHandle.standardError.write(Data("leaf tile interior is not a flat colour (spread \(interior), blue \(left[2]))\n".utf8))
+        let interior = spread(x0: 80, x1: 380, y0: midY - 20, y1: midY + 20)
+        guard let leftCenter = sample(230, midY),
+              let leftBottomRight = sample(430, pixelsHigh - 30),
+              let rightCenter = sample(pixelsWide - 120, midY) else { exit(1) }
+        if interior <= 8 || leftCenter[2] < 100 || rightCenter[0] < 100 || leftCenter[2] <= leftBottomRight[2] {
+            FileHandle.standardError.write(Data(
+                "leaf tile cushion shading check failed (spread \(interior), centerBlue \(leftCenter[2]), brBlue \(leftBottomRight[2]), rightRed \(rightCenter[0]))\n".utf8
+            ))
             exit(1)
         }
         var ramp = 0
-        var previous = left
+        var previous = leftCenter
         for x in 0..<pixelsWide {
             guard let pixel = sample(x, midY) else { continue }
             let jumped = zip(pixel, previous).map { abs($0 - $1) }.max() ?? 0
             if jumped > 12 { ramp += 1 }
             previous = pixel
         }
-        _ = right
         if ramp > 16 {
             FileHandle.standardError.write(Data("tile edge is blurred (\(ramp) steep steps)\n".utf8))
             exit(1)

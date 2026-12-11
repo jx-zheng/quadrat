@@ -2,7 +2,7 @@ import Foundation
 
 /// Where the hover card sits relative to the cursor and the highlighted tile.
 public enum HoverCardLayout {
-    public static let offset: Double = 14
+    public static let offset: Double = 6
     public static let padding: Double = 8
     public static let cardWidth: Double = 232
     public static let cardHeight: Double = 96

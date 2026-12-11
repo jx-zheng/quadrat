@@ -480,8 +480,8 @@ final class LayoutPolicyTests: XCTestCase {
             XCTAssertFalse(tile.label.contains("…"))
         }
         XCTAssertTrue(tiles.contains { $0.headerTitle.contains("Users / person / Library") || $0.label.contains("Users / person / Library") })
-        XCTAssertTrue(tiles.contains { $0.header > 0 && $0.childCount > 0 }, "a large folder keeps one header strip and its children")
-        XCTAssertFalse(tiles.contains { $0.header > 0 && $0.childCount == 0 })
+        XCTAssertTrue(tiles.contains { $0.childCount > 0 }, "a large folder keeps its children")
+        XCTAssertFalse(tiles.contains { $0.header > 0 }, "browsing layout has no folder header strips")
     }
 
     func testSpatialIndexMatchesTheSmallestContainingTile() {
