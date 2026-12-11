@@ -362,6 +362,7 @@ public struct TreemapLayout: Equatable, Sendable {
         for index in nodes.indices {
             let node = nodes[index]
             guard node.depth > 0, node.width > 1, node.height > 1 else { continue }
+            if node.header == 0, node.childCount > 0 { continue }
             if node.showsLabel, labelFits(name: node.label, bytes: node.sizeBytes, width: node.width, height: node.height, header: node.header) {
                 continue
             }
