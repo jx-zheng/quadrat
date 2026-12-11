@@ -30,7 +30,7 @@ final class TreemapMapView: NSView {
     private let cardPath = CATextLayer()
     private let cardSize = CATextLayer()
     private let cardMeta = CATextLayer()
-    private var tileLayers: [CAGradientLayer] = []
+    private var tileLayers: [CALayer] = []
     private var labelLayers: [CATextLayer] = []
     private var headerLayers: [CALayer] = []
     private var tileLayout = TreemapLayout()
@@ -336,16 +336,19 @@ final class TreemapMapView: NSView {
                 box.name = signature
                 box.frame = rect
                 box.isHidden = rect.width < 1 || rect.height < 1
-                box.colors = cushionColors(tile: tile, scheme: scheme)
+                box.backgroundColor = baseTileColor(tile: tile, scheme: scheme)
                 box.cornerRadius = min(5, max(2, min(rect.width, rect.height) / 4))
                 if rect.width >= 4, rect.height >= 4 {
                     box.borderWidth = 0.5
                     box.borderColor = borderColor(group: tile.header > 1, scheme: scheme)
+                    box.contents = Self.cushionOverlay
+                    box.contentsCenter = CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
+                    box.contentsGravity = .resize
                 } else {
                     box.borderWidth = 0
                     box.borderColor = nil
+                    box.contents = nil
                 }
-                box.contents = nil
                 box.contentsScale = scale
                 box.shouldRasterize = false
                 box.masksToBounds = true
@@ -405,7 +408,38 @@ final class TreemapMapView: NSView {
         box.insertSublayer(line, at: 0)
     }
 
-    private var cushionColorCache: [UInt64: [CGColor]] = [:]
+    /// Single shared 64x64 cushion-shading overlay (9-sliced across all tile CALayers)
+    /// so we get 3D bevel/pillow lighting with ~16 KB total memory instead of per-tile CAGradientLayers.
+    private static let cushionOverlay: CGImage? = {
+        let size = 64
+        guard let ctx = CGContext(
+            data: nil,
+            width: size,
+            height: size,
+            bitsPerComponent: 8,
+            bytesPerRow: size * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        let colors = [
+            CGColor(red: 1, green: 1, blue: 1, alpha: 0.16),
+            CGColor(red: 1, green: 1, blue: 1, alpha: 0.02),
+            CGColor(red: 0, green: 0, blue: 0, alpha: 0.02),
+            CGColor(red: 0, green: 0, blue: 0, alpha: 0.22)
+        ] as CFArray
+        let locations: [CGFloat] = [0.0, 0.22, 0.78, 1.0]
+        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: locations) {
+            ctx.drawLinearGradient(
+                grad,
+                start: CGPoint(x: 0, y: CGFloat(size)),
+                end: CGPoint(x: CGFloat(size), y: 0),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            )
+        }
+        return ctx.makeImage()
+    }()
+
+    private var tileColorCache: [UInt64: CGColor] = [:]
     private let lightLeafBorder = NSColor.black.withAlphaComponent(0.16).cgColor
     private let darkLeafBorder = NSColor.black.withAlphaComponent(0.30).cgColor
     private let lightGroupBorder = NSColor.black.withAlphaComponent(0.22).cgColor
@@ -420,7 +454,7 @@ final class TreemapMapView: NSView {
 
     /// Kind, scheme, depth, and variant colors are shared across zoom samples.
     /// Keying by `variant = tile.id % 5` keeps the cache bounded across wide folders.
-    private func cushionColors(tile: TileDraw, scheme: ColorScheme) -> [CGColor] {
+    private func baseTileColor(tile: TileDraw, scheme: ColorScheme) -> CGColor {
         let group = tile.header > 1
         let variant = UInt32(tile.id % 5)
         let depthBucket = group ? min(max(tile.depth, 0), 5) : 0
@@ -429,19 +463,12 @@ final class TreemapMapView: NSView {
             | (group ? 4 : 0)
             | (UInt64(depthBucket) << 8)
             | (UInt64(variant) << 24)
-        if let cached = cushionColorCache[key] { return cached }
+        if let cached = tileColorCache[key] { return cached }
         let raw = QuadratTheme.components(tile.kind, scheme, variant: variant)
         let scale: CGFloat = group ? CGFloat(max(0.54, 0.68 - Double(depthBucket) * 0.025)) : 1.0
-        let base = (raw.0 * scale, raw.1 * scale, raw.2 * scale)
-        let stops: [CGFloat] = group
-            ? [0.10, 0.02, -0.03, -0.16]
-            : [scheme == .dark ? 0.14 : 0.16, 0.03, -0.04, scheme == .dark ? -0.22 : -0.18]
-        let colors = stops.map { delta -> CGColor in
-            let c = QuadratTheme.adjusted(base, delta: delta)
-            return NSColor(calibratedRed: c.0, green: c.1, blue: c.2, alpha: 1).cgColor
-        }
-        cushionColorCache[key] = colors
-        return colors
+        let color = NSColor(calibratedRed: raw.0 * scale, green: raw.1 * scale, blue: raw.2 * scale, alpha: 1).cgColor
+        tileColorCache[key] = color
+        return color
     }
 
     /// Labels that are on screen. A zoom out has to restore the ones a deeper picture hid.
@@ -458,12 +485,9 @@ final class TreemapMapView: NSView {
         guard tileLayers.count < count else { return }
         let scale = resolvedScale
         while tileLayers.count < count {
-            let box = CAGradientLayer()
+            let box = CALayer()
             box.contentsScale = scale
             box.shouldRasterize = false
-            box.startPoint = CGPoint(x: 0, y: 0)
-            box.endPoint = CGPoint(x: 1, y: 1)
-            box.locations = [0.0, 0.16, 0.82, 1.0]
             let label = CATextLayer()
             label.contentsScale = scale
             label.fontSize = 12
