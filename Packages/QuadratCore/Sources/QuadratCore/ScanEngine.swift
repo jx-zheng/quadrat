@@ -174,6 +174,7 @@ public final class ScanEngine {
         }
         lock.lock()
         store.recomputeAll()
+        store.compactNamesIfNeeded()
         pendingChildren.removeAll()
         lock.unlock()
         self.queue = nil
@@ -426,7 +427,9 @@ public final class ScanEngine {
                 items: UInt32(foldedCount)
             )
         }
-        pendingChildren[node] = subdirs.count
+        if !subdirs.isEmpty {
+            pendingChildren[node] = subdirs.count
+        }
         lock.unlock()
 
         if subdirs.isEmpty {
@@ -489,16 +492,22 @@ public final class ScanEngine {
         let size = store.bytes(id, .allocated)
         if id != store.rootID, store.isDirectory(id), Folding.shouldCollapseSubtree(depth: depth, bytes: size) {
             store.collapseSubtree(id)
+            store.compactNamesIfNeeded()
         } else if store.isDirectory(id) {
             store.foldSmallDirectories(id, keepCount: Folding.largestKept(depth: depth), minimumKeep: Folding.minimumKeepBytes)
             store.rollup(id)
+            store.compactNamesIfNeeded()
         }
         let parent = id < UInt32(store.endIndex) ? store.parent[Int(id)] : 0
         var parentDone = false
         if parent != 0 {
             let left = (pendingChildren[parent] ?? 1) - 1
-            pendingChildren[parent] = left
-            parentDone = left <= 0
+            if left <= 0 {
+                pendingChildren.removeValue(forKey: parent)
+                parentDone = true
+            } else {
+                pendingChildren[parent] = left
+            }
         }
         lock.unlock()
         if parentDone {

@@ -379,8 +379,8 @@ enum SnapshotRunner {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
         if let context = NSGraphicsContext.current?.cgContext {
-            context.translateBy(x: 0, y: CGFloat(pixelsHigh))
-            context.scaleBy(x: scale, y: -scale)
+            context.translateBy(x: 0, y: view.bounds.height)
+            context.scaleBy(x: 1, y: -1)
             view.layer?.render(in: context)
         }
         NSGraphicsContext.restoreGraphicsState()
@@ -571,7 +571,7 @@ enum SnapshotRunner {
                     && other.y >= bodyTop - 0.5
                     && other.x + other.width <= tile.x + tile.width + 0.5
                     && other.y + other.height <= tile.y + tile.height + 0.5
-                    && other.width * other.height <= area * 0.98
+                    && (other.depth > tile.depth || other.width * other.height <= area * 0.98)
             }
             if !labelledInside {
                 found += 1
@@ -651,7 +651,7 @@ enum SnapshotRunner {
                 && inner.y >= outer.y - 1
                 && inner.x + inner.width <= outer.x + outer.width + 1
                 && inner.y + inner.height <= outer.y + outer.height + 1
-                && inner.width * inner.height < outer.width * outer.height
+                && (inner.depth > outer.depth || inner.width * inner.height < outer.width * outer.height)
         }
         for header in ["watchOS", "tvOS"] {
             let parents = tiles.filter { label(of: $0) == header }

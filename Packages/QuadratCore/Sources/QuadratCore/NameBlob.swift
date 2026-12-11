@@ -17,37 +17,53 @@ public struct NameBlob: Equatable, Sendable {
 
     public var storedBytes: Int { bytes.count }
 
+    public mutating func reserveBytes(_ minimumCapacity: Int) {
+        bytes.reserveCapacity(minimumCapacity)
+    }
+
     public mutating func add(_ name: String) -> (offset: UInt32, length: UInt8) {
-        let raw = Array(name.utf8.prefix(255))
-        let length = UInt8(raw.count)
-        if raw.count <= 32 {
-            let hash = Self.fnv(raw)
-            if let existing = table[hash], matches(existing, raw) {
+        var copy = name
+        return copy.withUTF8 { addBuffer($0) }
+    }
+
+    public mutating func addUTF8(_ slice: ArraySlice<UInt8>) -> (offset: UInt32, length: UInt8) {
+        slice.withUnsafeBufferPointer { addBuffer($0) }
+    }
+
+    private mutating func addBuffer(_ raw: UnsafeBufferPointer<UInt8>) -> (offset: UInt32, length: UInt8) {
+        let count = min(255, raw.count)
+        let length = UInt8(count)
+        if count <= 32 {
+            let hash = Self.fnv(raw, count: count)
+            if let existing = table[hash], matches(existing, raw, count: count) {
                 if existing.count >= 2 {
                     table[hash]!.count = existing.count &+ 1
                     return (existing.offset, existing.length)
                 }
                 table[hash]!.count = existing.count &+ 1
             } else if table[hash] == nil, table.count < Self.tableCap {
-                let offset = append(raw)
+                let offset = appendBuffer(raw, count: count)
                 table[hash] = Entry(offset: offset, length: length, count: 1)
                 return (offset, length)
             }
         }
-        return (append(raw), length)
+        return (appendBuffer(raw, count: count), length)
     }
 
-    private func matches(_ entry: Entry, _ raw: [UInt8]) -> Bool {
+    private func matches(_ entry: Entry, _ raw: UnsafeBufferPointer<UInt8>, count: Int) -> Bool {
         let start = Int(entry.offset)
         let end = start + Int(entry.length)
-        guard end <= bytes.count, raw.count == Int(entry.length) else { return false }
-        return bytes[start..<end].elementsEqual(raw)
+        guard end <= bytes.count, count == Int(entry.length) else { return false }
+        for index in 0..<count {
+            if bytes[start + index] != raw[index] { return false }
+        }
+        return true
     }
 
-    private static func fnv(_ raw: [UInt8]) -> UInt64 {
+    private static func fnv(_ raw: UnsafeBufferPointer<UInt8>, count: Int) -> UInt64 {
         var hash: UInt64 = 14695981039346656037
-        for byte in raw {
-            hash ^= UInt64(byte)
+        for index in 0..<count {
+            hash ^= UInt64(raw[index])
             hash &*= 1099511628211
         }
         return hash
@@ -60,9 +76,11 @@ public struct NameBlob: Equatable, Sendable {
         return String(decoding: bytes[start..<end], as: UTF8.self)
     }
 
-    private mutating func append(_ raw: [UInt8]) -> UInt32 {
+    private mutating func appendBuffer(_ raw: UnsafeBufferPointer<UInt8>, count: Int) -> UInt32 {
         let offset = UInt32(bytes.count)
-        bytes.append(contentsOf: raw)
+        if count > 0, let base = raw.baseAddress {
+            bytes.append(contentsOf: UnsafeBufferPointer(start: base, count: count))
+        }
         return offset
     }
 }

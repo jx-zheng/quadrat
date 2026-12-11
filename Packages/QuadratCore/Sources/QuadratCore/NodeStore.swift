@@ -515,12 +515,54 @@ public struct NodeStore: Equatable, Sendable {
         }
     }
 
+    public mutating func compactNamesIfNeeded() {
+        let floor = max(6 * 1024 * 1024, liveNodeCount * 28 + 4 * 1024 * 1024)
+        if names.storedBytes > floor {
+            compactNames()
+        }
+    }
+
+    /// Rebuilds the UTF-8 name buffer from live nodes so collapsed subtrees do not pin dead strings in memory.
+    public mutating func compactNames() {
+        let count = parent.count
+        guard count > 1 else { return }
+        let oldBytes = names.bytes
+        var fresh = NameBlob()
+        fresh.reserveBytes(min(oldBytes.count, max(4096, liveNodeCount * 20)))
+        let root = Int(rootID)
+        for index in 1..<count {
+            if index != root && parent[index] == 0 {
+                nameOff[index] = 0
+                nameLen[index] = 0
+                continue
+            }
+            let len = Int(nameLen[index])
+            guard len > 0 else {
+                nameOff[index] = 0
+                continue
+            }
+            let start = Int(nameOff[index])
+            let end = start + len
+            guard start >= 0, end <= oldBytes.count else {
+                nameOff[index] = 0
+                nameLen[index] = 0
+                continue
+            }
+            let placed = fresh.addUTF8(oldBytes[start..<end])
+            nameOff[index] = placed.offset
+            nameLen[index] = placed.length
+        }
+        names = fresh
+    }
+
     private mutating func release(_ id: UInt32) {
         guard valid(id), id != 0 else { return }
         parent[Int(id)] = 0
         firstChild[Int(id)] = 0
         nextSibling[Int(id)] = 0
         lastChild[Int(id)] = 0
+        nameOff[Int(id)] = 0
+        nameLen[Int(id)] = 0
         alloc4K[Int(id)] = 0
         logical4K[Int(id)] = 0
         itemCount[Int(id)] = 0

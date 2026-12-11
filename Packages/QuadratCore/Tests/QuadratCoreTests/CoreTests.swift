@@ -46,6 +46,33 @@ final class NameBlobTests: XCTestCase {
         let unique = blob.add("only-once-\(UUID().uuidString)")
         XCTAssertEqual(blob.string(offset: unique.offset, length: unique.length).hasPrefix("only-once-"), true)
     }
+
+    func testCompactNamesPreservesLiveNamesAndReclaimsCollapsedBytes() {
+        var store = NodeStore()
+        let root = store.addRoot(name: "Disk", kind: .developer)
+        let keepDir = store.addNode(parent: root, name: "KeptFolder", allocBytes: 0, logicalBytes: 0, kind: .developer, flags: .directory)
+        let keepFile = store.addNode(parent: keepDir, name: "Archive.tar", allocBytes: 4 << 20, logicalBytes: 4 << 20, kind: .documents, flags: [])
+        let victimDir = store.addNode(parent: root, name: "TinyTree", allocBytes: 0, logicalBytes: 0, kind: .caches, flags: .directory)
+        for index in 0..<250 {
+            _ = store.addNode(
+                parent: victimDir,
+                name: String(format: "unique-ephemeral-leaf-name-%04d-%@", index, UUID().uuidString),
+                allocBytes: 4096,
+                logicalBytes: 4096,
+                kind: .caches,
+                flags: []
+            )
+        }
+        store.recomputeAll()
+        let beforeBytes = store.names.storedBytes
+        store.collapseSubtree(victimDir)
+        store.compactNames()
+        XCTAssertLessThan(store.names.storedBytes, beforeBytes / 4)
+        XCTAssertEqual(store.name(of: root), "Disk")
+        XCTAssertEqual(store.name(of: keepDir), "KeptFolder")
+        XCTAssertEqual(store.name(of: keepFile), "Archive.tar")
+        XCTAssertEqual(store.name(of: victimDir), "TinyTree")
+    }
 }
 
 final class FoldingTests: XCTestCase {
