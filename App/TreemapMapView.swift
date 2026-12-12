@@ -238,6 +238,7 @@ final class TreemapMapView: NSView {
         shownScheme = scheme
         trackedCursor = nil
         lastHoveredRect = nil
+        lastNotified = nil
         positionCard(id: nil, cursor: nil)
         tileLayout = picture.layout
         rects.removeAll(keepingCapacity: true)

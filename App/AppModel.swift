@@ -177,7 +177,12 @@ final class AppModel: ObservableObject {
 
     func setMetric(_ metric: SizeMetric) {
         self.metric = metric
-        rebuildPicture()
+        box?.lock.lock()
+        box?.metric = metric
+        box?.lock.unlock()
+        if phase != .scanning {
+            rebuildPicture()
+        }
     }
 
     func click(at point: CGPoint) {
@@ -462,6 +467,7 @@ final class AppModel: ObservableObject {
             _ = try TrashService.moveToTrash(url)
             store.removeAndSubtract(id)
             selection = nil
+            if hover == id { hover = nil }
             showTrash = false
             rebuildPicture()
         } catch {
@@ -678,6 +684,8 @@ final class AppModel: ObservableObject {
     }
 
     private func launchScan(_ volume: DiskVolume, limited: Bool) {
+        self.box?.engine?.cancel()
+        self.box?.running = false
         phase = .scanning
         showTrash = false
         showAccess = false
@@ -726,7 +734,7 @@ final class AppModel: ObservableObject {
             SimulatorDeviceNames.apply(store: &finished, rootPath: scanRoot)
             let finalStats = engine.statistics()
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.box === box, !finalStats.cancelled else { return }
                 self.store = finished
                 self.stats = finalStats
                 self.scanFraction = nil
@@ -759,7 +767,7 @@ final class AppModel: ObservableObject {
                     )
                 }
                 DispatchQueue.main.async {
-                    guard let self, self.phase == .scanning else { return }
+                    guard let self, self.box === box, self.phase == .scanning else { return }
                     self.stats = stats
                     self.picture = frame
                     if volume.used > 0 {
