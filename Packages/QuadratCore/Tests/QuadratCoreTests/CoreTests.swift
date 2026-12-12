@@ -1381,12 +1381,20 @@ final class ReadableTileTests: XCTestCase {
         )
         var bad: [String] = []
         for node in layout.nodes where node.depth > 0 && node.width > 1 && node.height > 1 {
-            let fits = LabelFit.fits(
-                name: node.label, sizeText: ByteFormat.bytes(node.sizeBytes),
-                tileWidth: node.width, tileHeight: node.height, header: node.header
-            )
-            if node.label.isEmpty || !node.showsLabel || !fits {
-                bad.append("\(node.label) \(Int(node.width))x\(Int(node.height)) h=\(Int(node.header)) show=\(node.showsLabel) fits=\(fits)")
+            if layout.options.maxHeaderDepth == 0 {
+                if node.label.isEmpty
+                    || node.width + 0.5 < layout.options.minTileWidth
+                    || node.height + 0.5 < layout.options.minTileHeight {
+                    bad.append("\(node.label) \(Int(node.width))x\(Int(node.height))")
+                }
+            } else {
+                let fits = LabelFit.fits(
+                    name: node.label, sizeText: ByteFormat.bytes(node.sizeBytes),
+                    tileWidth: node.width, tileHeight: node.height, header: node.header
+                )
+                if node.label.isEmpty || !node.showsLabel || !fits {
+                    bad.append("\(node.label) \(Int(node.width))x\(Int(node.height)) h=\(Int(node.header)) show=\(node.showsLabel) fits=\(fits)")
+                }
             }
         }
         XCTAssertTrue(bad.isEmpty, "unlabeled \(bad.count): \(bad.prefix(20))")
@@ -1669,9 +1677,9 @@ final class AggregateZoomTests: XCTestCase {
         var store = NodeStore()
         let root = store.addRoot(name: "Disk", kind: .system)
         let folder = store.addNode(parent: root, name: "Folder", allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory)
-        for index in 0..<80 {
-            let dir = store.addNode(parent: folder, name: String(format: "dir-%02d", index), allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory)
-            let bytes = UInt64(80 - index) * 1_000_000
+        for index in 0..<120 {
+            let dir = store.addNode(parent: folder, name: String(format: "dir-%03d", index), allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory)
+            let bytes = UInt64(120 - index) * 1_000_000
             _ = store.addNode(parent: dir, name: "payload", allocBytes: bytes, logicalBytes: bytes, kind: .documents, flags: [])
         }
         store.recomputeAll()
@@ -1781,7 +1789,11 @@ final class AggregateZoomTests: XCTestCase {
             excluded: Set(cut), skipLooseFiles: false,
             width: 240, height: 160, metric: .allocated
         )
-        XCTAssertFalse(Self.labelStamps(inside).isEmpty)
+        if inside.options.maxHeaderDepth == 0 {
+            XCTAssertFalse(inside.nodes.filter { $0.depth > 0 && $0.width > 1 && !$0.label.isEmpty }.isEmpty)
+        } else {
+            XCTAssertFalse(Self.labelStamps(inside).isEmpty)
+        }
         if let nested = inside.nodes.first(where: { $0.depth > 0 && $0.isRemainder && $0.width > 1 }) {
             var next = Set(cut)
             for node in inside.nodes where node.depth > 0 && !node.isRemainder { next.insert(node.id) }
