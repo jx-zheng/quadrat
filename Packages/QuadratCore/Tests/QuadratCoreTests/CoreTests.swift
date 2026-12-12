@@ -1677,9 +1677,9 @@ final class AggregateZoomTests: XCTestCase {
         var store = NodeStore()
         let root = store.addRoot(name: "Disk", kind: .system)
         let folder = store.addNode(parent: root, name: "Folder", allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory)
-        for index in 0..<120 {
+        for index in 0..<400 {
             let dir = store.addNode(parent: folder, name: String(format: "dir-%03d", index), allocBytes: 0, logicalBytes: 0, kind: .documents, flags: .directory)
-            let bytes = UInt64(120 - index) * 1_000_000
+            let bytes = UInt64(400 - index) * 1_000_000
             _ = store.addNode(parent: dir, name: "payload", allocBytes: bytes, logicalBytes: bytes, kind: .documents, flags: [])
         }
         store.recomputeAll()
