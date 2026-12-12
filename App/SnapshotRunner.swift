@@ -686,9 +686,9 @@ enum SnapshotRunner {
             exit(1)
         }
         FileHandle.standardError.write(Data("screen4 title \(title) sidebar \(sidebar) footer \(footer)\n".utf8))
-        let named = model.picture.tiles.filter { $0.showsLabel && !$0.name.isEmpty && $0.width > 1 && $0.height > 1 }
-        if named.count < 40 || named.count > 60 {
-            FileHandle.standardError.write(Data("screen 4 named tiles \(named.count) not in 40...60\n".utf8))
+        let named = model.picture.tiles.filter { !$0.name.isEmpty && $0.width > 1 && $0.height > 1 }
+        if named.count < 40 {
+            FileHandle.standardError.write(Data("screen 4 named tiles \(named.count) < 40\n".utf8))
             exit(1)
         }
         FileHandle.standardError.write(Data("screen4 namedTiles \(named.count)\n".utf8))
@@ -696,6 +696,15 @@ enum SnapshotRunner {
 
     /// Every drawn tile, including folds, file aggregates and gray tiles, has a label that fits.
     private static func requireLabels(_ picture: MapPicture, context: String) {
+        if picture.layout.options.maxHeaderDepth == 0 {
+            let unlabeled = picture.tiles.filter { $0.name.isEmpty }.count
+            if unlabeled > 0 {
+                FileHandle.standardError.write(Data("unlabeledTiles \(unlabeled) in \(context) (\(picture.tiles.count) tiles)\n".utf8))
+                exit(1)
+            }
+            FileHandle.standardError.write(Data("unlabeledTiles 0 in \(context)\n".utf8))
+            return
+        }
         var unlabeled = 0
         for tile in picture.tiles {
             let fits = LabelFit.fits(

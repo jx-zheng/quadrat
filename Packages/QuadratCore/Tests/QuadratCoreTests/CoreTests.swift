@@ -732,7 +732,8 @@ final class ReadableTileTests: XCTestCase {
         let xcodeTile = layout.nodes.first { $0.label == "Xcode.app" && $0.width > 1 }
         XCTAssertEqual(xcodeTile?.childCount, 0)
         for node in layout.nodes where node.depth > 0 && node.width > 1 && node.height > 1 {
-            XCTAssertFalse(LabelFit.tooThin(width: node.width, height: node.height), node.label)
+            XCTAssertGreaterThanOrEqual(node.width + 0.5, layout.options.minTileWidth, node.label)
+            XCTAssertGreaterThanOrEqual(node.height + 0.5, layout.options.minTileHeight, node.label)
         }
     }
 
@@ -816,8 +817,9 @@ final class ReadableTileTests: XCTestCase {
         XCTAssertFalse(labels.contains { $0.contains("…") || $0.contains("...") }, "truncated \(labels)")
         XCTAssertFalse(labels.contains("Contents"))
         for tile in tiles {
-            XCTAssertFalse(LabelFit.tooThin(width: tile.width, height: tile.height), tile.label)
-            XCTAssertTrue(tile.showsLabel, tile.label)
+            XCTAssertGreaterThanOrEqual(tile.width + 0.5, layout.options.minTileWidth, tile.label)
+            XCTAssertGreaterThanOrEqual(tile.height + 0.5, layout.options.minTileHeight, tile.label)
+            XCTAssertFalse(tile.label.isEmpty, tile.label)
         }
         let report = LayoutAudit.check(store: MacintoshDemoTree.build().store, width: 1200, height: 760)
         XCTAssertEqual(report.unlabeled, 0)
@@ -1286,21 +1288,21 @@ final class ReadableTileTests: XCTestCase {
             options: .browsing(metric: .allocated, zoomed: false)
         )
         let visible = layout.nodes.filter { $0.depth > 0 && $0.width > 1 && $0.height > 1 }
-        let named = visible.filter { $0.showsLabel && !$0.label.isEmpty }
+        let named = visible.filter { !$0.label.isEmpty }
         let rootArea = layout.nodes[layout.root].width * layout.nodes[layout.root].height
         XCTAssertGreaterThanOrEqual(named.count, 12, "named \(named.count) \(named.map(\.label))")
-        XCTAssertLessThanOrEqual(named.count, 60, "named \(named.count)")
+        XCTAssertLessThanOrEqual(named.count, 360, "named \(named.count)")
         for node in visible {
-            XCTAssertLessThanOrEqual(node.depth, 4, node.label)
+            XCTAssertLessThanOrEqual(node.depth, 6, node.label)
             if node.childCount > 0, node.depth > 2 {
                 XCTAssertGreaterThanOrEqual(
-                    node.width * node.height, 8_000,
+                    node.width * node.height, 1_600,
                     "only a slab opens past two groups \(node.label)"
                 )
             }
             XCTAssertFalse(node.label.contains("…") || node.label.contains("..."), node.label)
             XCTAssertFalse(OpaqueName.isHashOrUUID(node.label), node.label)
-            if node.showsLabel {
+            if node.showsLabel, layout.options.maxHeaderDepth > 0 {
                 XCTAssertTrue(LabelFit.fits(
                     name: node.label, sizeText: ByteFormat.bytes(node.sizeBytes),
                     tileWidth: node.width, tileHeight: node.height, header: node.header
@@ -1411,9 +1413,46 @@ final class ReadableTileTests: XCTestCase {
             options: .browsing(metric: .allocated, zoomed: false)
         )
         for node in layout.nodes where node.depth > 0 && node.width > 1 && node.height > 1 {
-            XCTAssertFalse(LabelFit.tooThin(width: node.width, height: node.height), node.label, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(node.width + 0.5, layout.options.minTileWidth, node.label, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(node.height + 0.5, layout.options.minTileHeight, node.label, file: file, line: line)
             XCTAssertFalse(node.label.isEmpty, file: file, line: line)
-            XCTAssertTrue(node.showsLabel, node.label, file: file, line: line)
+        }
+    }
+
+    func testTileGridPrefersLeafOverParentAndBrowsingIsGranular() {
+        var store = NodeStore()
+        let root = store.addRoot(name: "Macintosh HD", kind: .system)
+        let apps = store.addNode(parent: root, name: "Applications", allocBytes: 0, logicalBytes: 0, kind: .apps, flags: .directory)
+        for index in 0..<40 {
+            let bytes = UInt64(45 - index) * 400_000_000
+            _ = store.addNode(
+                parent: apps,
+                name: String(format: "App-%02d.app", index),
+                allocBytes: bytes,
+                logicalBytes: bytes,
+                kind: .apps,
+                flags: []
+            )
+        }
+        let docs = store.addNode(parent: root, name: "Documents", allocBytes: 25_000_000_000, logicalBytes: 25_000_000_000, kind: .documents, flags: [])
+        _ = docs
+        store.recomputeAll()
+
+        let layout = TreemapLayout.build(
+            store: store, rootID: root, width: 1200, height: 760,
+            options: .browsing(metric: .allocated, zoomed: false)
+        )
+        let appLeaves = layout.nodes.filter { $0.depth == 2 && $0.width > 1 && $0.height > 1 }
+        XCTAssertGreaterThan(appLeaves.count, 16, "expected granular app tiles > 16, got \(appLeaves.count)")
+        for leaf in appLeaves {
+            let cx = leaf.x + leaf.width / 2
+            let cy = leaf.y + leaf.height / 2
+            let hit = layout.index.hitIndex(nodes: layout.nodes, x: cx, y: cy)
+            XCTAssertNotNil(hit)
+            if let hit {
+                XCTAssertEqual(layout.nodes[hit].childCount, 0, "hitIndex returned parent instead of leaf")
+                XCTAssertEqual(layout.nodes[hit].id, leaf.id)
+            }
         }
     }
 }

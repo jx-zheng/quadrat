@@ -442,8 +442,15 @@ public struct TileGrid: Equatable, Sendable {
                     let node = nodes[index]
                     guard node.contains(x, y) else { continue }
                     let area = node.width * node.height
+                    let isLeaf = node.childCount == 0
+                    let bestIsLeaf = best.map { nodes[$0].childCount == 0 } ?? false
                     let deeper = best.map { nodes[$0].depth < node.depth } ?? false
-                    if area < bestArea || (area == bestArea && deeper) {
+                    if isLeaf != bestIsLeaf {
+                        if isLeaf {
+                            bestArea = area
+                            best = index
+                        }
+                    } else if area < bestArea || (area == bestArea && deeper) {
                         bestArea = area
                         best = index
                     }

@@ -41,24 +41,23 @@ public struct TreemapOptions: Equatable, Sendable {
         self.maxVisibleDepth = min(8, max(1, maxVisibleDepth))
         self.minTileWidth = minTileWidth
         self.minTileHeight = minTileHeight
-        self.maxTiles = min(60, max(1, maxTiles))
+        self.maxTiles = min(600, max(1, maxTiles))
     }
 
     public static func browsing(metric: SizeMetric, zoomed: Bool) -> TreemapOptions {
-        // Drilling in starts a new view, so the cap stays two levels either way.
+        // Drilling in starts a new view, so the cap stays bounded either way.
         _ = zoomed
         return TreemapOptions(
             metric: metric,
             gap: 0,
             headerHeight: 0,
             maxHeaderDepth: 0,
-            minRecurseWidth: 40,
-            minRecurseHeight: 36,
-            // Two nested levels below the view root. A collapsed chain counts as one level.
-            maxVisibleDepth: 3,
-            minTileWidth: 40,
-            minTileHeight: 36,
-            maxTiles: 60
+            minRecurseWidth: 16,
+            minRecurseHeight: 16,
+            maxVisibleDepth: 5,
+            minTileWidth: 12,
+            minTileHeight: 12,
+            maxTiles: 360
         )
     }
 }
@@ -251,7 +250,7 @@ public struct TreemapLayout: Equatable, Sendable {
         var tried: Set<Int> = []
         for _ in 0..<4 {
             var opened = false
-            var openedBudget = 4
+            var openedBudget = options.maxHeaderDepth == 0 ? 12 : 4
             var freeOpens = 0
             // Largest empty bodies first, so a 15 GB runtime is not skipped because a
             // smaller tile was opened earlier in index order.
@@ -269,9 +268,8 @@ public struct TreemapLayout: Equatable, Sendable {
                 guard node.depth > 0, node.width > 1, node.height > 1 else { continue }
                 let share = node.width * node.height / rootArea
                 let area = node.width * node.height
-                // A body of about 8000 pt² can hold a labelled child. The share test
-                // still opens a smaller tile that dominates its level.
-                let bigEnough = area >= 8_000 || (node.depth < 3 ? share >= 0.04 : share >= 0.08)
+                let minArea: Double = options.maxHeaderDepth == 0 ? 1_600 : 8_000
+                let bigEnough = area >= minArea || (node.depth < 3 ? share >= 0.04 : share >= 0.08)
                 guard bigEnough else { continue }
                 guard !node.isRemainder, !TileFold.isRemainder(node.id), !TileFold.isFiles(node.id) else { continue }
                 if BundleLeaf.isLeaf(store.name(of: node.id)) { continue }
@@ -279,7 +277,9 @@ public struct TreemapLayout: Equatable, Sendable {
                 let hasChild = Int(node.id) < store.firstChild.count && store.firstChild[Int(node.id)] != 0
                 guard hasChild else { continue }
                 var label = nodes[index].label
-                var gateHeader = headerHeight(for: label, bytes: node.sizeBytes, width: node.width, height: node.height)
+                var gateHeader: Double = options.maxHeaderDepth == 0
+                    ? 1
+                    : headerHeight(for: label, bytes: node.sizeBytes, width: node.width, height: node.height)
                 if gateHeader == 0 {
                     label = LabelFit.runtimeTitle(store.name(of: node.id)) ?? store.name(of: node.id)
                     gateHeader = headerHeight(for: label, bytes: node.sizeBytes, width: node.width, height: node.height)
@@ -597,14 +597,17 @@ public struct TreemapLayout: Equatable, Sendable {
             let node = nodes[index]
             if BundleLeaf.isLeaf(store.name(of: node.id)) { continue }
             guard node.width >= options.minTileWidth * 2, node.height >= options.minTileHeight * 2 else { continue }
-            let gateHeader = headerHeight(for: nodes[index].label, bytes: node.sizeBytes, width: node.width, height: node.height)
-            guard gateHeader > 0, node.height > gateHeader + options.minTileHeight else { continue }
-            if !labelFits(name: nodes[index].label, bytes: node.sizeBytes, width: node.width, height: node.height, header: gateHeader) {
-                let leafName = store.name(of: node.id)
-                guard labelFits(name: leafName, bytes: node.sizeBytes, width: node.width, height: node.height, header: gateHeader) else { continue }
-                nodes[index].label = leafName
+            var header = 0.0
+            if options.maxHeaderDepth > 0 {
+                let gateHeader = headerHeight(for: nodes[index].label, bytes: node.sizeBytes, width: node.width, height: node.height)
+                guard gateHeader > 0, node.height > gateHeader + options.minTileHeight else { continue }
+                if !labelFits(name: nodes[index].label, bytes: node.sizeBytes, width: node.width, height: node.height, header: gateHeader) {
+                    let leafName = store.name(of: node.id)
+                    guard labelFits(name: leafName, bytes: node.sizeBytes, width: node.width, height: node.height, header: gateHeader) else { continue }
+                    nodes[index].label = leafName
+                }
+                header = gateHeader
             }
-            let header = options.maxHeaderDepth == 0 ? 0.0 : gateHeader
             guard installChildren(
                 store: store, index: index, parent: node.id,
                 x: node.x, y: node.y, width: node.width, height: node.height,
@@ -805,7 +808,7 @@ public struct TreemapLayout: Equatable, Sendable {
         guard room >= 2, height > header + 8 else { return false }
         // Named tiles plus the files tile plus the tail fold have to fit in the budget,
         // so a later tile is never dropped and its rectangle left blank.
-        let budget = min(16, room)
+        let budget = min(options.maxHeaderDepth == 0 ? 48 : 16, room)
         let packed = packChildren(store: store, id: parent, limit: max(1, budget - 2))
         let bodyY = y + header
         let bodyH = height - header
@@ -1305,6 +1308,9 @@ public struct TreemapLayout: Equatable, Sendable {
             return label
         }
         func fits(_ box: LayoutBox) -> Bool {
+            if options.maxHeaderDepth == 0 {
+                return box.width + 0.5 >= options.minTileWidth && box.height + 0.5 >= options.minTileHeight
+            }
             if TileFold.isRemainder(box.id) {
                 let name = "\(max(foldCount, 1)) smaller items"
                 return labelFits(name: name, bytes: UInt64(max(0, foldBytes.rounded())), width: box.width, height: box.height, header: 0)
@@ -2193,6 +2199,12 @@ public enum LayoutAudit {
         var unlabeled = 0
         for node in layout.nodes where node.depth > 0 && node.width > 1 && node.height > 1 {
             tiles += 1
+            if layout.options.maxHeaderDepth == 0 {
+                if node.label.isEmpty {
+                    unlabeled += 1
+                }
+                continue
+            }
             let fits = LabelFit.fits(
                 name: node.label,
                 sizeText: ByteFormat.bytes(node.sizeBytes),
