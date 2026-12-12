@@ -816,7 +816,7 @@ final class ReadableTileTests: XCTestCase {
         XCTAssertTrue(labels.contains("Screen Recordings"), "labels \(labels)")
         XCTAssertFalse(labels.contains { $0.contains("…") || $0.contains("...") }, "truncated \(labels)")
         XCTAssertFalse(labels.contains("Contents"))
-        let browsing = TreemapOptions.browsing()
+        let browsing = TreemapOptions.browsing(metric: .disk, zoomed: false)
         for tile in tiles {
             XCTAssertGreaterThanOrEqual(tile.width + 0.5, browsing.minTileWidth, tile.label)
             XCTAssertGreaterThanOrEqual(tile.height + 0.5, browsing.minTileHeight, tile.label)
