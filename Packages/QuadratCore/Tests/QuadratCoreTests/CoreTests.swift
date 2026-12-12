@@ -816,9 +816,10 @@ final class ReadableTileTests: XCTestCase {
         XCTAssertTrue(labels.contains("Screen Recordings"), "labels \(labels)")
         XCTAssertFalse(labels.contains { $0.contains("…") || $0.contains("...") }, "truncated \(labels)")
         XCTAssertFalse(labels.contains("Contents"))
+        let browsing = TreemapOptions.browsing()
         for tile in tiles {
-            XCTAssertGreaterThanOrEqual(tile.width + 0.5, TreemapOptions.browsing.minTileWidth, tile.label)
-            XCTAssertGreaterThanOrEqual(tile.height + 0.5, TreemapOptions.browsing.minTileHeight, tile.label)
+            XCTAssertGreaterThanOrEqual(tile.width + 0.5, browsing.minTileWidth, tile.label)
+            XCTAssertGreaterThanOrEqual(tile.height + 0.5, browsing.minTileHeight, tile.label)
             XCTAssertFalse(tile.label.isEmpty, tile.label)
         }
         let report = LayoutAudit.check(store: MacintoshDemoTree.build().store, width: 1200, height: 760)
