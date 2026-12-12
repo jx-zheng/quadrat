@@ -1982,7 +1982,7 @@ final class ExternalOpenRoutingTests: XCTestCase {
 
 final class KindTests: XCTestCase {
     func testClassifierPrefersSpecificNamesOverParent() {
-        XCTAssertEqual(KindClassifier.classify(name: "node_modules", parent: .developer, isDirectory: true), .nodeModules)
+        XCTAssertEqual(KindClassifier.classify(name: "node_modules", parent: .developer, isDirectory: true), .builds)
         XCTAssertEqual(KindClassifier.classify(name: "Docker.raw", parent: .developer, isDirectory: false), .vms)
         XCTAssertEqual(KindClassifier.classify(name: "DerivedData", parent: .developer, isDirectory: true), .builds)
         XCTAssertEqual(KindClassifier.classify(name: "shot.JPG", parent: .other, isDirectory: false), .photos)

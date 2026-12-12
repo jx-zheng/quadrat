@@ -57,7 +57,6 @@ enum QuadratTheme {
             switch kind {
             case .developer: return 0x0C6AD0
             case .builds: return 0x5A58C0
-            case .nodeModules: return 0x0CABA4
             case .vms: return 0x3298C4
             case .photos: return 0xE03A58
             case .media: return 0xA45ACC
@@ -73,7 +72,6 @@ enum QuadratTheme {
         switch kind {
         case .developer: return 0x0E7DF4
         case .builds: return 0x6866D2
-        case .nodeModules: return 0x0EC2BA
         case .vms: return 0x3BABDE
         case .photos: return 0xF4385B
         case .media: return 0xB162D9
@@ -88,7 +86,7 @@ enum QuadratTheme {
     }
 
     static let legendOrder: [ContentKind] = [
-        .developer, .builds, .nodeModules, .vms, .photos, .media,
+        .developer, .builds, .vms, .photos, .media,
         .apps, .documents, .caches, .backups, .system, .other
     ]
 }

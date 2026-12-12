@@ -88,7 +88,7 @@ public enum MacintoshDemoTree {
         file(ollama, "models", 26.1, .vms)
         let homeDev = dir(you, "Developer", .developer)
         file(homeDev, "resources", 11.8, .developer)
-        file(homeDev, "node_modules", 12.0, .nodeModules)
+        file(homeDev, "node_modules", 12.0, .builds)
         let checkout = dir(homeDev, "checkout", .developer)
         file(checkout, "src", 12.4, .developer)
         file(checkout, "build", 8.6, .developer)

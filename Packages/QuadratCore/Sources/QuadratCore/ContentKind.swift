@@ -1,26 +1,24 @@
 import Foundation
 
-/// Colour is the kind of content, not the depth, so a nested `node_modules` stays `node_modules`.
+/// Colour is the kind of content, not the depth, so a nested `node_modules` stays `Builds & repos`.
 public enum ContentKind: UInt8, CaseIterable, Equatable, Sendable {
     case developer = 0
     case builds = 1
-    case nodeModules = 2
-    case vms = 3
-    case photos = 4
-    case media = 5
-    case apps = 6
-    case documents = 7
-    case caches = 8
-    case backups = 9
-    case system = 10
-    case other = 11
-    case unscanned = 12
+    case vms = 2
+    case photos = 3
+    case media = 4
+    case apps = 5
+    case documents = 6
+    case caches = 7
+    case backups = 8
+    case system = 9
+    case other = 10
+    case unscanned = 11
 
     public var legendTitle: String {
         switch self {
         case .developer: return "Developer"
         case .builds: return "Builds & repos"
-        case .nodeModules: return "node_modules"
         case .vms: return "VMs & models"
         case .photos: return "Photos"
         case .media: return "Media"
@@ -38,9 +36,6 @@ public enum ContentKind: UInt8, CaseIterable, Equatable, Sendable {
 public enum KindClassifier {
     public static func classify(name: String, parent: ContentKind, isDirectory: Bool) -> ContentKind {
         let lower = name.lowercased()
-        if lower == "node_modules" || lower == ".npm" || lower == "bower_components" {
-            return .nodeModules
-        }
         if lower == "applications" || lower.hasSuffix(".app") { return .apps }
         if isBuildName(lower) { return .builds }
         if isCacheName(lower) { return .caches }
@@ -63,6 +58,7 @@ public enum KindClassifier {
     private static func isBuildName(_ lower: String) -> Bool {
         switch lower {
         case "deriveddata", "build", ".build", "pods", "carthage", "archives",
+             "node_modules", ".npm", "bower_components",
              "modulecache.noindex", "index.noindex", "sdkstatcaches.noindex":
             return true
         default:
