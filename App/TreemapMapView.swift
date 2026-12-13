@@ -504,26 +504,39 @@ final class TreemapMapView: NSView {
     }
 }
 
-/// Static scale-invariant van Wijk 2D parabolic cushion shadow textures composited by Core Animation.
+/// Static scale-invariant van Wijk 2D parabolic cushion shadow & highlight textures composited by Core Animation.
 private enum CushionTextures {
-    private static let h0: Double = 0.5
-    private static let attenuation: Double = 0.75
+    private static let h0: Double = 0.55
+    private static let attenuation: Double = 0.72
 
-    static let leaf: CGImage? = makeOverlay(size: 128, height: h0, ambient: 0.18, diffuse: 0.82)
+    static let leaf: CGImage? = makeOverlay(size: 128, height: h0, ambient: 0.62, diffuse: 0.56, specular: 0.28)
 
     static let groups: [CGImage?] = (1...3).map { depth in
-        let h = h0 * pow(attenuation, Double(depth - 1))
-        return makeOverlay(size: 64, height: h, ambient: 0.50, diffuse: 0.50)
+        let scale = pow(attenuation, Double(depth - 1))
+        let h = h0 * scale
+        return makeOverlay(
+            size: 64,
+            height: h,
+            ambient: 0.88 + 0.08 * (1.0 - scale),
+            diffuse: 0.16 * scale,
+            specular: 0.06 * scale
+        )
     }
 
-    private static func makeOverlay(size: Int, height h: Double, ambient: Double, diffuse: Double) -> CGImage? {
+    private static func makeOverlay(
+        size: Int,
+        height h: Double,
+        ambient: Double,
+        diffuse: Double,
+        specular: Double
+    ) -> CGImage? {
         guard size > 0 else { return nil }
         let pixelCount = size * size
         var pixels = [UInt32](repeating: 0, count: pixelCount)
-        let len = (1.0 + 1.0 + 100.0).squareRoot()
+        let len = (1.0 + 1.0 + 20.25).squareRoot()
         let lx = -1.0 / len
         let ly = -1.0 / len
-        let lz = 10.0 / len
+        let lz = 4.5 / len
         let invSize = 1.0 / Double(size)
         let slopeScale = 4.0 * h
 
@@ -534,10 +547,16 @@ private enum CushionTextures {
             for px in 0..<size {
                 let nx = (Double(px) + 0.5) * invSize
                 let sx = slopeScale * (2.0 * nx - 1.0)
-                let cosTheta = (sx * lx + sy * ly + lz) / (sx * sx + sy * sy + 1.0).squareRoot()
-                let intensity = ambient + diffuse * max(0.0, cosTheta)
-                let alpha = UInt32(max(0, min(255, ((1.0 - intensity) * 255.0).rounded())))
-                pixels[rowOffset + px] = alpha << 24
+                let cosTheta = max(0.0, (sx * lx + sy * ly + lz) / (sx * sx + sy * sy + 1.0).squareRoot())
+                let sheen = pow(cosTheta, 6.0) * specular
+                let brightness = ambient + diffuse * cosTheta + sheen
+                if brightness >= 1.0 {
+                    let a = UInt32(max(0, min(255, ((brightness - 1.0) * 255.0).rounded())))
+                    pixels[rowOffset + px] = (a << 24) | (a << 16) | (a << 8) | a
+                } else {
+                    let a = UInt32(max(0, min(255, ((1.0 - brightness) * 255.0).rounded())))
+                    pixels[rowOffset + px] = a << 24
+                }
             }
         }
 
